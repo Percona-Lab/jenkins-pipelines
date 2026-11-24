@@ -267,10 +267,10 @@ parameters {
                             # MySQL Shell version is pinned for 8.4.* and 9.7.* PS releases
                             case "${PS_RELEASE}" in
                                 8.4.*)
-                                    MYSQL_SHELL_RELEASE="8.4.10"
+                                    MYSQL_SHELL_RELEASE="26.10.0"
                                     ;;
                                 9.7.*)
-                                    MYSQL_SHELL_RELEASE="9.7.1"
+                                    MYSQL_SHELL_RELEASE="26.10.0"
                                     ;;
                             esac
                             MYSQL_ROUTER_RELEASE=${PS_RELEASE}
