@@ -93,12 +93,10 @@
         - innodb80
         - xtradb80
     execution-strategy:
-      # The aarch64 cells run only when WITH_AARCH64 is ticked. Debug on aarch64
-      # runs the innodb target only, Percona Server has no aarch64 debug tarball.
+      # The aarch64 cells run only when WITH_AARCH64 is ticked, with both build types.
       combination-filter: >-
         ARCH == "x86_64" ||
-        (WITH_AARCH64 == "true" && ARCH == "aarch64" && DOCKER_OS == "oraclelinux:9" &&
-        (CMAKE_BUILD_TYPE == "RelWithDebInfo" || XTRABACKUP_TARGET == "innodb80"))
+        (WITH_AARCH64 == "true" && ARCH == "aarch64" && DOCKER_OS == "oraclelinux:9")
     builders:
     - trigger-builds:
       - project: percona-xtrabackup-8.0-test-pipeline

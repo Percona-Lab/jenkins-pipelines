@@ -28,16 +28,13 @@ database targets, adding only these combinations:
 | 9.x | amazonlinux:2023 | aarch64 | RelWithDebInfo, Debug | `WITH_AARCH64` ticked |
 | 9.x | amazonlinux:2023 | x86_64 | RelWithDebInfo | always |
 
-A Debug test cell on aarch64 runs the `innodb` target only, because Percona
-Server has no aarch64 debug tarball.
-
 `WITH_AARCH64` is a boolean on the three multijobs and the six matrix parents,
 off by default. The multijobs pass it down. The trunk jobs send no value, so
 the matrix parents use the default. The check also asserts that each of the
 nine jobs declares it with the default `false`.
 
 The expected compile/test cell counts are 16/32, 16/32 and 13/26 by default,
-and 18/35, 18/35 and 15/29 with `WITH_AARCH64` ticked.
+and 18/36, 18/36 and 15/30 with `WITH_AARCH64` ticked.
 Non-default combinations remain selectable in the individual Pipeline jobs,
 not in the filtered matrix parents. PXB 2.4 stays x86-only. These checks do not
 measure product runtime or establish that the selected images and helpers work.

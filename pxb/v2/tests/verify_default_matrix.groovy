@@ -94,11 +94,8 @@ try {
             List<Map> candidates = combinations(axes)
             String expression = job.combinationFilter.text()
             rowsBySwitch.each { withAarch64, switchRows ->
-                // An aarch64 Debug row has no xtradb test cell.
                 List<Map> expectedRows = stage == 'compile' ? switchRows : switchRows.collectMany { row ->
-                    targets.findAll { target ->
-                        !(row.ARCH == 'aarch64' && row.CMAKE_BUILD_TYPE == 'Debug' && target.startsWith('xtradb'))
-                    }.collect { target -> row + [XTRABACKUP_TARGET: target] }
+                    targets.collect { target -> row + [XTRABACKUP_TARGET: target] }
                 }
                 Set<String> expected = rowKeys(expectedRows)
                 Set<String> actual = selected(candidates, expression, withAarch64)
