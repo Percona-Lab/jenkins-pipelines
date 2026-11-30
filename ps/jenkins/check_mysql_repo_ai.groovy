@@ -8,6 +8,18 @@ library changelog: false, identifier: 'lib@master', retriever: modernSCM([
 
 def GitHubURL = 'https://github.com'
 
+@NonCPS
+List csvSourceBuilds(String jobName) {
+    def job = Jenkins.instance.getItemByFullName(jobName)
+    def numbers = []
+    def run = job?.lastSuccessfulBuild
+    while (run != null && numbers.size() < 40) {
+        numbers.add(run.number.toString())
+        run = run.previousSuccessfulBuild
+    }
+    return numbers
+}
+
 pipeline {
     agent {
         label 'docker'
@@ -17,6 +29,11 @@ pipeline {
             name: 'SOURCE_JOB',
             defaultValue: 'check-mysql-repo',
             description: 'Job that archived csv_output/*_no_ai.csv. Blank is not allowed.'
+        )
+        string(
+            name: 'SOURCE_BUILD',
+            defaultValue: '',
+            description: 'Build number of SOURCE_JOB to copy. Blank uses the last successful build. The tag job passes its own build number so this run does not read an older CSV.'
         )
         choice(
             name: 'MODEL',
@@ -77,23 +94,54 @@ pipeline {
     stages {
         stage('Fetch report') {
             steps {
-                copyArtifacts(
-                    projectName: params.SOURCE_JOB.trim(),
-                    selector: lastSuccessful(),
-                    filter: 'csv_output/*_no_ai.csv',
-                    flatten: true,
-                    optional: false,
-                    fingerprintArtifacts: false
-                )
-                // Optional: a tag build that did not post has no thread map.
-                copyArtifacts(
-                    projectName: params.SOURCE_JOB.trim(),
-                    selector: lastSuccessful(),
-                    filter: 'slack-threads.json',
-                    flatten: true,
-                    optional: true,
-                    fingerprintArtifacts: false
-                )
+                script {
+                    def source = params.SOURCE_JOB.trim()
+                    def buildNo = params.SOURCE_BUILD?.trim()
+                    def chosen = buildNo
+                    if (!chosen) {
+                        // lastSuccessful() can be a refresh-only or 9.x-only
+                        // build, which archives no tracked CSV.
+                        for (def number : csvSourceBuilds(source)) {
+                            copyArtifacts(
+                                projectName: source,
+                                selector: specific(number),
+                                filter: 'csv_output/*_no_ai.csv',
+                                flatten: true,
+                                optional: true,
+                                fingerprintArtifacts: false
+                            )
+                            def present = sh(
+                                script: "find . -maxdepth 1 -type f -name '*_no_ai.csv' | grep -q .",
+                                returnStatus: true
+                            ) == 0
+                            if (present) {
+                                chosen = number
+                                break
+                            }
+                        }
+                        if (!chosen) {
+                            error("No recent successful build of ${source} archived csv_output/*_no_ai.csv")
+                        }
+                    } else {
+                        copyArtifacts(
+                            projectName: source,
+                            selector: specific(chosen),
+                            filter: 'csv_output/*_no_ai.csv',
+                            flatten: true,
+                            optional: false,
+                            fingerprintArtifacts: false
+                        )
+                    }
+                    // Optional: a tag build that did not post has no thread map.
+                    copyArtifacts(
+                        projectName: source,
+                        selector: specific(chosen),
+                        filter: 'slack-threads.json',
+                        flatten: true,
+                        optional: true,
+                        fingerprintArtifacts: false
+                    )
+                }
             }
         }
         stage('Clone MySQL') {
