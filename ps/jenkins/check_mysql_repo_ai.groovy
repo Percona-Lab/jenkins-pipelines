@@ -18,6 +18,11 @@ pipeline {
             defaultValue: 'check-mysql-repo',
             description: 'Job that archived csv_output/*_no_ai.csv. Blank is not allowed.'
         )
+        string(
+            name: 'SOURCE_BUILD',
+            defaultValue: '',
+            description: 'Build number of SOURCE_JOB to copy. Blank uses the last successful build. The tag job passes its own build number so this run does not read an older CSV.'
+        )
         choice(
             name: 'MODEL',
             choices: [
@@ -84,23 +89,28 @@ pipeline {
     stages {
         stage('Fetch report') {
             steps {
-                copyArtifacts(
-                    projectName: params.SOURCE_JOB.trim(),
-                    selector: lastSuccessful(),
-                    filter: 'csv_output/*_no_ai.csv',
-                    flatten: true,
-                    optional: false,
-                    fingerprintArtifacts: false
-                )
-                // Optional: a tag build that did not post has no thread map.
-                copyArtifacts(
-                    projectName: params.SOURCE_JOB.trim(),
-                    selector: lastSuccessful(),
-                    filter: 'slack-threads.json',
-                    flatten: true,
-                    optional: true,
-                    fingerprintArtifacts: false
-                )
+                script {
+                    def source = params.SOURCE_JOB.trim()
+                    def buildNo = params.SOURCE_BUILD?.trim()
+                    def selector = buildNo ? specific(buildNo) : lastSuccessful()
+                    copyArtifacts(
+                        projectName: source,
+                        selector: selector,
+                        filter: 'csv_output/*_no_ai.csv',
+                        flatten: true,
+                        optional: false,
+                        fingerprintArtifacts: false
+                    )
+                    // Optional: a tag build that did not post has no thread map.
+                    copyArtifacts(
+                        projectName: source,
+                        selector: selector,
+                        filter: 'slack-threads.json',
+                        flatten: true,
+                        optional: true,
+                        fingerprintArtifacts: false
+                    )
+                }
             }
         }
         stage('Clone MySQL') {
