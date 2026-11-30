@@ -24,6 +24,7 @@ pipeline {
         string(name: 'RELEASE', defaultValue: 'auto', description: 'auto: every release branch without a tag. Or one version, e.g. 0.0.1 with BRANCH main for the rehearsal. Empty pauses the bot.')
         string(name: 'BRANCH', defaultValue: '', description: 'Operator branch for a single RELEASE. Empty: release-<RELEASE>. Not used with auto.')
         string(name: 'SINCE', defaultValue: '', description: 'Ignore builds started before this UTC date, e.g. 2026-11-20. Empty: all builds of the release branch.')
+        string(name: 'BOT_BRANCH', defaultValue: 'main', description: 'Branch of Percona-Lab/operator-release-bot to run, e.g. to check a bot fix before merging it. The timer always uses main.')
         string(name: 'MAINTAINERS', defaultValue: 'jvpasinatto,eleo007,valmiranogueira', description: 'GitHub logins allowed /accept-failure and /count-run besides repo maintainers.')
         booleanParam(name: 'DRY_RUN', defaultValue: false, description: 'Read only: no GitHub writes, no builds started.')
     }
@@ -44,11 +45,11 @@ pipeline {
                         helper='!f() { echo username=x-access-token; echo "password=$GH_TOKEN"; }; f'
                         repo=https://github.com/Percona-Lab/operator-release-bot.git
                         if [ -d bot/.git ]; then
-                            git -C bot -c credential.helper= -c credential.helper="$helper" fetch -q origin main
+                            git -C bot -c credential.helper= -c credential.helper="$helper" fetch -q origin "$BOT_BRANCH"
                             git -C bot reset -q --hard FETCH_HEAD
                         else
                             rm -rf bot
-                            git -c credential.helper= -c credential.helper="$helper" clone -q --branch main "$repo" bot
+                            git -c credential.helper= -c credential.helper="$helper" clone -q --branch "$BOT_BRANCH" "$repo" bot
                         fi
 
                         set -- --version "$RELEASE" --sandbox Percona-Lab/operator-release-bot \
