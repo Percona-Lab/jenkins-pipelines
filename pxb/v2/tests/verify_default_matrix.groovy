@@ -65,8 +65,11 @@ try {
         List<Map> compileRows = combinations([
             DOCKER_OS: platforms, ARCH: ['x86_64'], CMAKE_BUILD_TYPE: ['RelWithDebInfo', 'Debug'],
         ])
-        List<Map> addedRows = additions[family].collect { os, arch ->
-            [DOCKER_OS: os, ARCH: arch, CMAKE_BUILD_TYPE: 'RelWithDebInfo']
+        // An aarch64 platform runs both build types, the x86_64 addition only RelWithDebInfo.
+        List<Map> addedRows = additions[family].collectMany { os, arch ->
+            (arch == 'aarch64' ? ['RelWithDebInfo', 'Debug'] : ['RelWithDebInfo']).collect { buildType ->
+                [DOCKER_OS: os, ARCH: arch, CMAKE_BUILD_TYPE: buildType]
+            }
         }
         Map<String, List<Map>> rowsBySwitch = [
             'false': compileRows + addedRows.findAll { it.ARCH == 'x86_64' },
@@ -91,8 +94,11 @@ try {
             List<Map> candidates = combinations(axes)
             String expression = job.combinationFilter.text()
             rowsBySwitch.each { withAarch64, switchRows ->
+                // An aarch64 Debug row has no xtradb test cell.
                 List<Map> expectedRows = stage == 'compile' ? switchRows : switchRows.collectMany { row ->
-                    targets.collect { target -> row + [XTRABACKUP_TARGET: target] }
+                    targets.findAll { target ->
+                        !(row.ARCH == 'aarch64' && row.CMAKE_BUILD_TYPE == 'Debug' && target.startsWith('xtradb'))
+                    }.collect { target -> row + [XTRABACKUP_TARGET: target] }
                 }
                 Set<String> expected = rowKeys(expectedRows)
                 Set<String> actual = selected(candidates, expression, withAarch64)

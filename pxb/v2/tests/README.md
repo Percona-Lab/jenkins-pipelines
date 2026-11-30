@@ -17,14 +17,17 @@ These are local regression checks, not product-build or full-matrix evidence.
 The default-matrix check renders all 27 definitions and evaluates the actual
 Groovy filters, once with `WITH_AARCH64` set to `false` and once with `true`.
 It preserves the existing x86 platform/build-type combinations and both
-database targets, adding only these RelWithDebInfo combinations:
+database targets, adding only these combinations:
 
-| Jenkins family | Platform | Architecture | When |
-|---|---|---|---|
-| 8.0 | oraclelinux:9 | aarch64 | `WITH_AARCH64` ticked |
-| 8.1 | oraclelinux:9 | aarch64 | `WITH_AARCH64` ticked |
-| 9.x | amazonlinux:2023 | aarch64 | `WITH_AARCH64` ticked |
-| 9.x | amazonlinux:2023 | x86_64 | always |
+| Jenkins family | Platform | Architecture | Build types | When |
+|---|---|---|---|---|
+| 8.0 | oraclelinux:9 | aarch64 | RelWithDebInfo, Debug | `WITH_AARCH64` ticked |
+| 8.1 | oraclelinux:9 | aarch64 | RelWithDebInfo, Debug | `WITH_AARCH64` ticked |
+| 9.x | amazonlinux:2023 | aarch64 | RelWithDebInfo, Debug | `WITH_AARCH64` ticked |
+| 9.x | amazonlinux:2023 | x86_64 | RelWithDebInfo | always |
+
+A Debug test cell on aarch64 runs the `innodb` target only, because Percona
+Server has no aarch64 debug tarball.
 
 `WITH_AARCH64` is a boolean on the three multijobs and the six matrix parents,
 off by default. The multijobs pass it down. The trunk jobs send no value, so
@@ -32,7 +35,7 @@ the matrix parents use the default. The check also asserts that each of the
 nine jobs declares it with the default `false`.
 
 The expected compile/test cell counts are 16/32, 16/32 and 13/26 by default,
-and 17/34, 17/34 and 14/28 with `WITH_AARCH64` ticked.
+and 18/35, 18/35 and 15/29 with `WITH_AARCH64` ticked.
 Non-default combinations remain selectable in the individual Pipeline jobs,
 not in the filtered matrix parents. PXB 2.4 stays x86-only. These checks do not
 measure product runtime or establish that the selected images and helpers work.

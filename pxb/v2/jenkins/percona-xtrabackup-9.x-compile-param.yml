@@ -70,11 +70,11 @@
          - x86_64
          - aarch64
     execution-strategy:
-      # The x86_64 amazonlinux:2023 cell always runs. The aarch64 one runs only when WITH_AARCH64 is ticked.
+      # The x86_64 amazonlinux:2023 cell is RelWithDebInfo only and always runs.
+      # The aarch64 cells run only when WITH_AARCH64 is ticked, with both build types.
       combination-filter: >-
-        (ARCH == "x86_64" && DOCKER_OS != "amazonlinux:2023") ||
-        (DOCKER_OS == "amazonlinux:2023" && CMAKE_BUILD_TYPE == "RelWithDebInfo" &&
-        (ARCH == "x86_64" || WITH_AARCH64 == "true"))
+        (ARCH == "x86_64" && (DOCKER_OS != "amazonlinux:2023" || CMAKE_BUILD_TYPE == "RelWithDebInfo")) ||
+        (WITH_AARCH64 == "true" && ARCH == "aarch64" && DOCKER_OS == "amazonlinux:2023")
     builders:
     - trigger-builds:
       - project: percona-xtrabackup-9.x-compile-pipeline
