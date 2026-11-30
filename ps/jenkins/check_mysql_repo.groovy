@@ -13,6 +13,7 @@ def ReposPathMap = [
 
 // Slack channels for notifications
 def SlackChannels = ['#mysql', '#eol-dev']
+def SLACK_THREADS = 'slack-threads.json'
 
 void pushArtifactFile(String FILE_NAME, String S3_PATH) {
     sh """
@@ -29,21 +30,28 @@ void popArtifactFile(String FILE_NAME, String S3_PATH) {
     """
 }
 
+String tagNameOf(String url) {
+    def parts = url ? url.tokenize('/') : []
+    return parts ? parts[-1] : ''
+}
+
+Map loadSlackThreads(String path) {
+    if (!fileExists(path)) {
+        return [:]
+    }
+    def parsed = readJSON(file: path, returnPojo: true)
+    return parsed instanceof Map ? parsed : [:]
+}
+
+void storeSlackThreads(String path, Map threads) {
+    writeFile file: path, text: groovy.json.JsonOutput.toJson(threads) + '\n'
+}
+
 pipeline {
     agent {
         label 'docker'
     }
     parameters {
-        booleanParam(
-            name: 'ENABLE_AI_ANALYSIS',
-            defaultValue: false,
-            description: 'Enable AI analysis (requires CURSOR_API_KEY env var or credential)'
-        )
-        string(
-            name: 'LLM_MODEL',
-            defaultValue: 'gemini-3-pro',
-            description: 'LLM model for AI analysis'
-        )
         booleanParam(
             name: 'GENERATE_PER_COMPONENT_CSV',
             defaultValue: false,
@@ -73,10 +81,31 @@ pipeline {
         disableConcurrentBuilds()
         buildDiscarder(logRotator(numToKeepStr: '10', artifactNumToKeepStr: '10'))
         timestamps()
+        // Other jobs copy *_no_ai.csv.
+        copyArtifactPermission('*')
     }
     stages {
         stage('Check MySQL Repos') {
             steps {
+                script {
+                    // A quiet build is NOT_BUILT, so lastSuccessful() would
+                    // skip the thread map. Walk back until one archived it.
+                    def run = currentBuild.previousBuild
+                    while (run != null) {
+                        copyArtifacts(
+                            projectName: env.JOB_NAME,
+                            selector: [$class: 'SpecificBuildSelector', buildNumber: "${run.number}"],
+                            filter: SLACK_THREADS,
+                            optional: true,
+                            flatten: true,
+                            fingerprintArtifacts: false
+                        )
+                        if (fileExists(SLACK_THREADS)) {
+                            break
+                        }
+                        run = run.previousBuild
+                    }
+                }
                 withCredentials([[$class: 'AmazonWebServicesCredentialsBinding',
                     accessKeyVariable: 'AWS_ACCESS_KEY_ID',
                     credentialsId: 'AWS_STASH',
@@ -266,11 +295,7 @@ pipeline {
                             if (oldTag && newTag && oldTag != newTag) {
                                 echo "Comparing ${versionPattern}: ${oldTag} -> ${newTag}"
 
-                                // AI analysis: parameter takes precedence, then env var
-                                def enableAI = params.ENABLE_AI_ANALYSIS ?: (env.ENABLE_AI_ANALYSIS == 'true')
-                                def llmModel = params.LLM_MODEL ?: env.LLM_MODEL ?: 'gemini-3-pro'
-                                def aiFlags = enableAI ? "-a -m ${llmModel}" : ''
-                                def csvSuffix = enableAI ? "_ai_${llmModel}" : '_no_ai'
+                                def csvSuffix = '_no_ai'
                                 def componentCsvFlag = params.GENERATE_PER_COMPONENT_CSV ? '-g' : ''
 
                                 sh """
@@ -281,7 +306,6 @@ pipeline {
                                         -i mysql-server-repo \
                                         -o csv_output \
                                         ${componentCsvFlag} \
-                                        ${aiFlags} \
                                         ${bugMapJob ? '--cve-json cpu-bug-cve.json' : ''} \
                                         --limit ${rowLimit} \
                                         ${oldTag} ${newTag}
@@ -314,6 +338,10 @@ pipeline {
             steps {
                 unstash 'TagFiles'
                 script {
+                    // slack-threads.json maps a tag to the thread ids posted
+                    // for it. The AI job reads this archive and replies there.
+                    def hadThreads = fileExists(SLACK_THREADS)
+                    def saved = loadSlackThreads(SLACK_THREADS)
                     ReposPathMap.each { repoName, repoUrl ->
                         def tags = sh(
                             script: "cat ${repoName}.newtags 2>/dev/null | grep -v '^\\s*\$' || echo ''",
@@ -327,11 +355,39 @@ Tags: ${tags}
 
 CSV Reports: ${artifactUrl}"""
 
-                            // Send to all configured Slack channels
+                            def threads = []
                             SlackChannels.each { channel ->
-                                slackNotify(channel, '#00FF00', message)
+                                def response = slackSend(
+                                    botUser: true,
+                                    channel: channel,
+                                    color: '#00FF00',
+                                    message: message,
+                                    failOnError: false
+                                )
+                                def threadId = ''
+                                if (response?.threadId) {
+                                    threadId = response.threadId.toString()
+                                } else if (response?.channelId && response?.ts) {
+                                    threadId = "${response.channelId}:${response.ts}"
+                                }
+                                if (threadId) {
+                                    threads << threadId
+                                } else {
+                                    echo "WARNING: Slack post to ${channel} returned no thread id"
+                                }
+                            }
+                            if (threads) {
+                                tags.split('\n').each { line ->
+                                    def name = tagNameOf(line.trim())
+                                    if (name) {
+                                        saved[name] = threads
+                                    }
+                                }
                             }
                         }
+                    }
+                    if (hadThreads || !saved.isEmpty()) {
+                        storeSlackThreads(SLACK_THREADS, saved)
                     }
                 }
             }
@@ -373,7 +429,7 @@ CSV Reports: ${artifactUrl}"""
                         text = 'No new tags.'
                     } else {
                         def csvs = sh(
-                            script: "find csv_output -maxdepth 1 -type f \\( -name '*_no_ai.csv' -o -name '*_ai_*.csv' \\) -printf '%f\\n' | sort | paste -sd, -",
+                            script: "find csv_output -maxdepth 1 -type f -name '*_no_ai.csv' -printf '%f\\n' | sort | paste -sd, -",
                             returnStdout: true
                         ).trim()
                         text = csvs ? "CSV written: ${csvs}" : "New tags: ${count}. No CSV."
@@ -390,7 +446,7 @@ CSV Reports: ${artifactUrl}"""
     }
     post {
         always {
-            archiveArtifacts artifacts: 'mysql-status.txt, *.newtags, csv_output/**/*.csv', allowEmptyArchive: true
+            archiveArtifacts artifacts: 'mysql-status.txt, *.newtags, slack-threads.json, csv_output/**/*.csv', allowEmptyArchive: true
             sh '''
                 sudo rm -rf ./* || true
             '''
