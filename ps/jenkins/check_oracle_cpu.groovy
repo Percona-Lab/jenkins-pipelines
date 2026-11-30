@@ -408,6 +408,10 @@ pipeline {
                                     message: sentMessage,
                                     exception: misses.join('\n'),
                                 ])
+                                if (threadId && fileExists(BUGS)) {
+                                    def slackUpload = load 'ps/jenkins/slack_upload.groovy'
+                                    slackUpload.upload(threadId, BUGS)
+                                }
                             }
                         } catch (Exception err) {
                             if (err instanceof InterruptedException) {
