@@ -4,7 +4,6 @@ library changelog: false, identifier: 'lib@master', retriever: modernSCM([
 ]) _
 
 def GitHubURL = 'https://github.com'
-def S3_PATH = 's3://percona-jenkins-artifactory/percona-server/mysql-monitor'
 
 // Repositories to monitor
 def ReposPathMap = [
@@ -17,21 +16,6 @@ def SlackChannels = ['#mysql', '#eol-dev']
 // map changed. This cron is the scan for a new tag with no new advisory.
 def AI_JOB = 'check-mysql-repo-ai'
 def SLACK_THREADS = 'slack-threads.json'
-
-void pushArtifactFile(String FILE_NAME, String S3_PATH) {
-    sh """
-        set -o errexit
-        set -o xtrace
-        aws s3 cp --quiet ${FILE_NAME} ${S3_PATH}/${FILE_NAME}
-    """
-}
-
-void popArtifactFile(String FILE_NAME, String S3_PATH) {
-    sh """
-        set -o xtrace
-        aws s3 cp --quiet ${S3_PATH}/${FILE_NAME} ${FILE_NAME} || echo "File not found in S3, starting fresh"
-    """
-}
 
 String tagNameOf(String url) {
     def parts = url ? url.tokenize('/') : []
@@ -109,14 +93,26 @@ pipeline {
                         }
                         run = run.previousBuild
                     }
+                    ReposPathMap.each { repoName, repoUrl ->
+                        def previous = currentBuild.previousBuild
+                        while (previous != null) {
+                            copyArtifacts(
+                                projectName: env.JOB_NAME,
+                                selector: [$class: 'SpecificBuildSelector', buildNumber: "${previous.number}"],
+                                filter: "${repoName}.last",
+                                optional: true,
+                                flatten: true,
+                                fingerprintArtifacts: false
+                            )
+                            if (fileExists("${repoName}.last")) {
+                                break
+                            }
+                            previous = previous.previousBuild
+                        }
+                    }
                 }
-                withCredentials([[$class: 'AmazonWebServicesCredentialsBinding',
-                    accessKeyVariable: 'AWS_ACCESS_KEY_ID',
-                    credentialsId: 'AWS_STASH',
-                    secretKeyVariable: 'AWS_SECRET_ACCESS_KEY']]) {
-                    script {
+                script {
                         ReposPathMap.each { repoName, repoUrl ->
-                            popArtifactFile("${repoName}.last", S3_PATH)
                             sh """
                                 set -o errexit
                                 set -o xtrace
@@ -133,10 +129,10 @@ pipeline {
                                     comm -13 ${repoName}.last ${repoName}.current | \
                                         awk '{print "${repoUrl}/tree/"\$1}' > ${repoName}.newtags || true
 
-                                    # State promotion (current -> last) and S3 push deferred to
-                                    # 'Persist State' stage so a failure in 'Process New Tags' or
-                                    # 'Send Notifications' does not silently advance S3 state and
-                                    # cause new tags to be lost without an alert.
+                                    # State promotion (current -> last) is deferred to
+                                    # 'Persist State' so a failure in 'Process New Tags' or
+                                    # 'Send Notifications' does not advance the baseline
+                                    # and drop a tag the next run would not see.
                                 else
                                     # First run - just save current state
                                     git ls-remote --tags --refs ${repoUrl} | awk -F'/' '{print \$3}' | sort > ${repoName}.last
@@ -173,7 +169,6 @@ pipeline {
                         }
                         env.MYSQL_NEW_TAG_COUNT = newTagCount.toString()
                         env.MYSQL_SEEDED = seeded ? '1' : '0'
-                    }
                     }
                 stash allowEmpty: true, includes: '*.newtags, *.last, *.current, *.seeded', name: 'TagFiles'
             }
@@ -398,24 +393,18 @@ CSV Reports: ${artifactUrl}"""
         }
         stage('Persist State') {
             // Runs only when all earlier stages succeed. If 'Process New Tags' or
-            // 'Send Notifications' fails, this stage is skipped and S3 keeps the
-            // old baseline so the next cron run will retry.
+            // 'Send Notifications' fails, this stage is skipped and the archived
+            // baseline stays the previous one, so the next run retries the tag.
             steps {
-                withCredentials([[$class: 'AmazonWebServicesCredentialsBinding',
-                    accessKeyVariable: 'AWS_ACCESS_KEY_ID',
-                    credentialsId: 'AWS_STASH',
-                    secretKeyVariable: 'AWS_SECRET_ACCESS_KEY']]) {
-                    script {
-                        ReposPathMap.each { repoName, repoUrl ->
-                            sh """
-                                set -o errexit
-                                set -o xtrace
-                                if [ -f ${repoName}.current ]; then
-                                    mv -fv ${repoName}.current ${repoName}.last
-                                fi
-                            """
-                            pushArtifactFile("${repoName}.last", S3_PATH)
-                        }
+                script {
+                    ReposPathMap.each { repoName, repoUrl ->
+                        sh """
+                            set -o errexit
+                            set -o xtrace
+                            if [ -f ${repoName}.current ]; then
+                                mv -fv ${repoName}.current ${repoName}.last
+                            fi
+                        """
                     }
                 }
             }
@@ -450,7 +439,7 @@ CSV Reports: ${artifactUrl}"""
     }
     post {
         always {
-            archiveArtifacts artifacts: 'mysql-status.txt, *.newtags, slack-threads.json, csv_output/**/*.csv', allowEmptyArchive: true
+            archiveArtifacts artifacts: 'mysql-status.txt, *.newtags, *.last, slack-threads.json, csv_output/**/*.csv', allowEmptyArchive: true
             script {
                 // SUCCESS means a CSV was written. NOT_BUILT is a quiet hour.
                 // quietPeriod lets this build finish so specific(SOURCE_BUILD)
