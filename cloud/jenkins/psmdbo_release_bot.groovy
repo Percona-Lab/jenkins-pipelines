@@ -21,6 +21,7 @@ pipeline {
     }
     parameters {
         string(name: 'RELEASE', defaultValue: '1.24.0', description: 'Release version, e.g. 1.24.0. Empty pauses the bot.')
+        string(name: 'BRANCH', defaultValue: '', description: 'Operator branch to test. Empty: release-<RELEASE>. Use main for the 0.0.1 rehearsal.')
         string(name: 'SINCE', defaultValue: '', description: 'Ignore builds started before this UTC date, e.g. 2026-11-20. Empty: all builds of the release branch.')
         string(name: 'MAINTAINERS', defaultValue: 'jvpasinatto,eleo007,valmiranogueira', description: 'GitHub logins allowed /accept-failure and /count-run besides repo maintainers.')
         booleanParam(name: 'DRY_RUN', defaultValue: false, description: 'Read only: no GitHub writes, no builds started.')
@@ -51,6 +52,7 @@ pipeline {
 
                         set -- --version "$RELEASE" --sandbox Percona-Lab/operator-release-bot \
                             --state-dir ".state/$RELEASE" --maintainers "$MAINTAINERS"
+                        if [ -n "$BRANCH" ]; then set -- "$@" --branch "$BRANCH"; fi
                         if [ -n "$SINCE" ]; then set -- "$@" --since "$SINCE"; fi
                         if [ "$DRY_RUN" != true ]; then set -- "$@" --apply --trigger; fi
 
