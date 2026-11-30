@@ -10,7 +10,9 @@ uv run --no-project python pxb/v2/tests/test_arm_job_definitions.py
 ```
 
 The Groovy check executes the real Jenkinsfiles up to their pipeline boundary,
-without allocating workers or running build steps. The Python tests render the
+without allocating workers or running build steps. It also reads the agent
+labels of the seven 8.0, 8.1 and 9.x pipelines: an aarch64 run uses
+`docker-32gb-aarch64` for both `CLOUD` values. The Python tests render the
 actual job definitions and check their script paths and architecture parameters.
 These are local regression checks, not product-build or full-matrix evidence.
 

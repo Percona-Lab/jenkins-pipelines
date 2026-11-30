@@ -38,7 +38,7 @@
     - bool:
         name: WITH_AARCH64
         default: false
-        description: "Add the aarch64 cells to the matrix. Off by default"
+        description: "Add the aarch64 cells to the matrix. They run on AWS workers for both CLOUD values. Off by default"
     - choice:
         name: CLOUD
         choices:

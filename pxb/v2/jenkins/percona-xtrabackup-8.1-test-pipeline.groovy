@@ -1,5 +1,5 @@
-// Worker labels: x86_64 on Hetzner = docker-x64; aarch64 on Hetzner = docker-aarch64.
-// AWS uses docker-32gb / docker-32gb-aarch64. MICRO_LABEL (small orchestrator
+// Worker labels: x86_64 is docker-x64 on Hetzner and docker-32gb on AWS.
+// aarch64 is docker-32gb-aarch64 on AWS for both CLOUD values. MICRO_LABEL (small orchestrator
 // worker) is always x86_64; it just drives the build, the actual docker run
 // happens on LABEL.
 if (!(params.ARCH in ['x86_64', 'aarch64'])) {
@@ -7,10 +7,10 @@ if (!(params.ARCH in ['x86_64', 'aarch64'])) {
 }
 
 String LABEL
-if (params.CLOUD == 'AWS') {
-    LABEL = (params.ARCH == 'aarch64') ? 'docker-32gb-aarch64' : 'docker-32gb'
+if (params.ARCH == 'aarch64') {
+    LABEL = 'docker-32gb-aarch64'
 } else {
-    LABEL = (params.ARCH == 'aarch64') ? 'docker-aarch64' : 'docker-x64'
+    LABEL = (params.CLOUD == 'AWS') ? 'docker-32gb' : 'docker-x64'
 }
 String MICRO_LABEL = (params.CLOUD == 'AWS') ? 'micro-amazon' : 'launcher-x64'
 
