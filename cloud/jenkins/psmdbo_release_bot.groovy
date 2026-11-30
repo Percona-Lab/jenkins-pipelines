@@ -4,7 +4,8 @@
 // pass on any agent carries on where the last one stopped. The bot code and README are in that repo.
 //
 // The job lives in the release-bot folder, which holds its Jenkins API and Claude credentials.
-// Set RELEASE to the version under test; an empty RELEASE pauses the bot.
+// RELEASE auto (the default) works on every release-X.Y.Z branch of the operator repo without a vX.Y.Z tag,
+// so a new release needs no change here. An empty RELEASE pauses the bot.
 
 pipeline {
     agent {
@@ -20,8 +21,8 @@ pipeline {
         cron('H/3 * * * *')
     }
     parameters {
-        string(name: 'RELEASE', defaultValue: '1.24.0', description: 'Release version, e.g. 1.24.0. Empty pauses the bot.')
-        string(name: 'BRANCH', defaultValue: '', description: 'Operator branch to test. Empty: release-<RELEASE>. Use main for the 0.0.1 rehearsal.')
+        string(name: 'RELEASE', defaultValue: 'auto', description: 'auto: every release branch without a tag. Or one version, e.g. 0.0.1 with BRANCH main for the rehearsal. Empty pauses the bot.')
+        string(name: 'BRANCH', defaultValue: '', description: 'Operator branch for a single RELEASE. Empty: release-<RELEASE>. Not used with auto.')
         string(name: 'SINCE', defaultValue: '', description: 'Ignore builds started before this UTC date, e.g. 2026-11-20. Empty: all builds of the release branch.')
         string(name: 'MAINTAINERS', defaultValue: 'jvpasinatto,eleo007,valmiranogueira', description: 'GitHub logins allowed /accept-failure and /count-run besides repo maintainers.')
         booleanParam(name: 'DRY_RUN', defaultValue: false, description: 'Read only: no GitHub writes, no builds started.')
@@ -51,7 +52,7 @@ pipeline {
                         fi
 
                         set -- --version "$RELEASE" --sandbox Percona-Lab/operator-release-bot \
-                            --state-dir ".state/$RELEASE" --maintainers "$MAINTAINERS"
+                            --state-root .state --maintainers "$MAINTAINERS"
                         if [ -n "$BRANCH" ]; then set -- "$@" --branch "$BRANCH"; fi
                         if [ -n "$SINCE" ]; then set -- "$@" --since "$SINCE"; fi
                         if [ "$DRY_RUN" != true ]; then set -- "$@" --apply --trigger; fi

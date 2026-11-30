@@ -4,7 +4,7 @@
     name: release-bot/psmdbo-release-bot
     project-type: pipeline
     description: |
-        PSMDB release bot: one pass every 3 minutes over the release tracking issue in
+        PSMDB release bot: one pass every 3 minutes over the release tracking issues in
         Percona-Lab/operator-release-bot (starts the psmdbo-* builds QA asks for, writes results back).
         Do not edit this job through the web!
     triggers:
