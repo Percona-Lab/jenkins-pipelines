@@ -13,6 +13,9 @@ def ReposPathMap = [
 
 // Slack channels for notifications
 def SlackChannels = ['#mysql', '#eol-dev']
+// check-oracle-cpu is minute 0 and starts this job only when the bug
+// map changed. This cron is the scan for a new tag with no new advisory.
+def AI_JOB = 'check-mysql-repo-ai'
 def SLACK_THREADS = 'slack-threads.json'
 
 void pushArtifactFile(String FILE_NAME, String S3_PATH) {
@@ -74,8 +77,9 @@ pipeline {
         )
     }
     triggers {
-        // Hourly every month from 2nd week to 4th week (days 8-28)
-        cron('H * 8-28 * *')
+        // Five minutes after check-oracle-cpu (minute 0). Its longest
+        // recent build is 174s, so the new bug map is archived by then.
+        cron('5 * * * *')
     }
     options {
         disableConcurrentBuilds()
@@ -447,6 +451,24 @@ CSV Reports: ${artifactUrl}"""
     post {
         always {
             archiveArtifacts artifacts: 'mysql-status.txt, *.newtags, slack-threads.json, csv_output/**/*.csv', allowEmptyArchive: true
+            script {
+                // SUCCESS means a CSV was written. NOT_BUILT is a quiet hour.
+                // quietPeriod lets this build finish so specific(SOURCE_BUILD)
+                // can see the archived CSV and slack-threads.json.
+                def result = currentBuild.currentResult ?: 'SUCCESS'
+                if (result == 'SUCCESS') {
+                    try {
+                        build job: AI_JOB, wait: false, propagate: false, quietPeriod: 60, parameters: [
+                            string(name: 'SOURCE_BUILD', value: env.BUILD_NUMBER),
+                        ]
+                    } catch (Exception err) {
+                        if (err instanceof InterruptedException) {
+                            throw err
+                        }
+                        echo "WARNING: did not start ${AI_JOB}: ${err}"
+                    }
+                }
+            }
             sh '''
                 sudo rm -rf ./* || true
             '''
