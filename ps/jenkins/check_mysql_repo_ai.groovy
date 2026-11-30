@@ -242,6 +242,12 @@ ${links.join('\n')}"""
                             echo "WARNING: Slack reply failed for ${threadId}"
                         }
                     }
+                    def slackUpload = load 'ps/jenkins/slack_upload.groovy'
+                    threads.each { threadId ->
+                        csvs.split('\n').findAll { it }.each { name ->
+                            slackUpload.upload(threadId, "csv_ai/${name}")
+                        }
+                    }
                 }
             }
         }

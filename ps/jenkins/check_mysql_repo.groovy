@@ -382,6 +382,18 @@ CSV Reports: ${artifactUrl}"""
                                         saved[name] = threads
                                     }
                                 }
+                                def csvs = sh(
+                                    script: "find csv_output -maxdepth 1 -type f -name '*_no_ai.csv' -printf '%p\\n' | sort",
+                                    returnStdout: true
+                                ).trim()
+                                if (csvs) {
+                                    def slackUpload = load 'ps/jenkins/slack_upload.groovy'
+                                    threads.each { id ->
+                                        csvs.split('\n').each { path ->
+                                            slackUpload.upload(id, path.trim())
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
