@@ -226,8 +226,7 @@ def postgresql_version_map(images: Dict[str, str]) -> Dict[str, str]:
         major = pg_major_from_key(key)
         if not major:
             continue
-        full_ver = extract_version(path)
-        mapping[major] = full_ver.rsplit("-", 1)[0] if "-" in full_ver else full_ver
+        mapping[major] = extract_version(path)
     return mapping
 
 
@@ -243,6 +242,8 @@ def pg_matrix_placement(
         for pattern, category in PG_SUFFIX_CATEGORIES:
             if pattern.fullmatch(key):
                 return category, version_map[suffix]
+    if key == "IMAGE_LOGCOLLECTOR":
+        return "log_collector", ver
     if is_pmm(key):
         return "pmm", ver
     return None
@@ -257,6 +258,7 @@ def categorize_pg(images: Dict[str, str], hashes: Dict[str, Tuple]) -> Dict[str,
         "postgis": {},
         "postgresql": {},
         "pgupgrade": {},
+        "log_collector": {},
     }
     operator_ver = extract_version(images.get("IMAGE_OPERATOR", ""))
     version_map = postgresql_version_map(images)
@@ -378,6 +380,7 @@ PG_VERSION_LIMITS = {
     "pgbouncer": {"14": 5, "15": 5, "16": 5, "17": 5, "18": 5, "19": 5},
     "postgis": {"14": 5, "15": 5, "16": 5, "17": 5, "18": 5, "19": 5},
     "pmm": {"2": 1, "3": 1},
+    "log_collector": 1,
     "operator": 1,
     "pgupgrade": 1,
 }
