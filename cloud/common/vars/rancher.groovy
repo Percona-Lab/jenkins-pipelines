@@ -74,31 +74,49 @@ void shutdownCluster(Map clusterCfg, Map libraries = [:]) {
     }
 }
 
+// Curl is not piped into jq. A 404 would otherwise leave jq with empty input and
+// exit 0, and the blank version is later treated as the GitHub latest release.
+String resolveRke2ChannelVersion(String channel) {
+    withEnv(["RKE2_CHANNEL=${channel}"]) {
+        return sh(
+            script: '''
+                version=
+                attempt=1
+                while [ "$attempt" -le 3 ]; do
+                    body=$(curl -fsSL --connect-timeout 15 --max-time 60 https://update.rke2.io/v1-release/channels) || body=
+                    if [ -n "$body" ]; then
+                        version=$(printf '%s' "$body" | jq -r --arg channel "$RKE2_CHANNEL" '.data[] | select(.id == $channel) | .latest') || version=
+                    else
+                        version=
+                    fi
+                    case "$version" in
+                        v[0-9]*+rke2*)
+                            printf '%s\n' "$version"
+                            exit 0
+                            ;;
+                    esac
+                    echo "RKE2 channel ${RKE2_CHANNEL} lookup failed (attempt ${attempt}/3): ${version:-<empty>}" >&2
+                    if [ "$attempt" -lt 3 ]; then
+                        sleep 5
+                    fi
+                    attempt=$((attempt + 1))
+                done
+                echo "Failed to resolve RKE2 channel ${RKE2_CHANNEL}" >&2
+                exit 1
+            ''',
+            returnStdout: true
+        ).trim()
+    }
+}
+
 String getLatestPlatformVersion(String location, String channel, Map libraries) {
-    return sh(
-        script: """
-            curl -fsSL https://update.rke2.io/v1-release/channels \
-            | jq -r --arg channel "${channel}" '.data[] | select(.id == \$channel) | .latest'
-        """,
-        returnStdout: true
-    ).trim()
+    return resolveRke2ChannelVersion(channel)
 }
 
 String getPlatformVersion(String version, Map libraries) {
     def parts = version.tokenize('.')
     def channel = "v${parts[0]}.${parts[1]}"
-
-    return sh(
-        script: """
-            curl -fsSL https://update.rke2.io/v1-release/channels \
-            | jq -r --arg channel "${channel}" '
-                .data[]
-                | select(.id == \$channel)
-                | .latest
-            '
-        """,
-        returnStdout: true
-    ).trim()
+    return resolveRke2ChannelVersion(channel)
 }
 
 String getMachineType(String arch) {

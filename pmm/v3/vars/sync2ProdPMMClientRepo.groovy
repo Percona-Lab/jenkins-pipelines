@@ -38,6 +38,14 @@ def call(String DESTINATION, String UPLOAD_PATH, String PMM_CLIENT_SUBPATH = 'pm
                                 fi
                                 gpg --detach-sign --armor --passphrase ${SIGN_PASSWORD} \${dest_path}/SRPMS/repodata/repomd.xml 
                             done
+
+                            # A killed push leaves the reprepro lock behind, which blocks all later pushes.
+                            # Remove it if it is stale: older than 10 minutes and no reprepro is running.
+                            apt_lock=/srv/repo-copy/${PMM_CLIENT_SUBPATH}/apt/db/lockfile
+                            if [ -n "\$(find \${apt_lock} -mmin +10 2>/dev/null)" ] && ! ps -e | grep -q reprepro; then
+                                rm -vf \${apt_lock}
+                            fi
+
                             for dist in `ls -1 debian`; do
                                 for deb in `find debian/\${dist} -name '*.deb'`; do
                                  pkg_fname=\$(basename \${deb} | awk -F'_' '{print \$2}' )
