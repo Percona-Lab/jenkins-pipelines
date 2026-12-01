@@ -833,6 +833,7 @@ Integer claimNextSkippedTest(List tests, String clusterSuffix) {
 Integer claimNextTestForSlot(List tests, String clusterSuffix) {
     synchronized (tests) {
         def running = []
+        def runningNames = []
         def held = []
         def pending = false
         for (test in tests) {
@@ -840,6 +841,7 @@ Integer claimNextTestForSlot(List tests, String clusterSuffix) {
                 pending = true
             } else if (test.running && test.cluster == clusterSuffix) {
                 running << test
+                runningNames << test.name
                 for (lock in (test.locks ?: [])) {
                     held << lock
                 }
@@ -863,7 +865,7 @@ Integer claimNextTestForSlot(List tests, String clusterSuffix) {
                 if (running.size() > 0) {
                     return -1
                 }
-            } else if (holdsAny(held, test.locks)) {
+            } else if (holdsAny(held, test.locks) || runningNames.contains(test.name)) {
                 continue
             }
             test.result = 'failure'
@@ -969,6 +971,13 @@ void runTest(Map testConfig) {
     def requeued = false
 
     updateTestResult(testVariables.tests, testId, 'failure')
+    if (testVariables.allure && firstAttempt > 1) {
+        // The retry may run on another agent: keep the results of the earlier attempts.
+        try {
+            unstash "allure-${testName}"
+        } catch (ignored) {
+        }
+    }
 
     try {
         for (int attempt = firstAttempt; attempt <= maxAttempts; attempt++) {
@@ -1203,22 +1212,13 @@ void runSlotTest(Map testVariables, Integer testId, String clusterSuffix, String
         cp '${clusterKubeconfig}' '${slotDir}/kubeconfig'
     """
 
-    // DELETE_CRD_ON_START=0: a test must not delete the CRD under the tests that run next to it.
-    // CLEAN_NAMESPACE=0: with 1, create_infra deletes every namespace (and chaos-mesh) when a test
-    // starts, so a test starting later wipes out the tests already running.
-    // SKIP_DELETE=1: the teardown after a test also removes cert-manager and RBAC, so the
-    // runner deletes only the test's own namespaces below instead.
-    // Cluster-wide: a test that shares the cluster gets its own operator namespace
-    // <test>-<hex>-op (new on each attempt), and SHARED_CLUSTER=1 makes that operator use its own
-    // ClusterRole and ClusterRoleBinding and watch only the test namespace.
+    // CLEAN_NAMESPACE=1 would delete every namespace, including those of the running tests.
     def ownCluster = testVariables.tests[testId].ownCluster
     def clusterWide = testVariables.cluster_wide == 'YES'
     def operatorExports = (clusterWide && !ownCluster) ? """
             export OPERATOR_NS="${testName}-\$(head -c 3 /dev/urandom | od -An -tx1 | tr -d ' \\n')-op"
             export SHARED_CLUSTER=1
     """ : ''
-    // retryAlone: a test that fails next to other tests is retried alone, so a failure caused by
-    // sharing the cluster does not repeat, and "passed alone" shows which tests need ownCluster.
     runTest(
         testId: testId,
         clusterSuffix: clusterSuffix,
@@ -1238,13 +1238,12 @@ void runSlotTest(Map testVariables, Integer testId, String clusterSuffix, String
         """.stripIndent().trim()
     )
 
-    // Free the CPU and memory of a finished test before the slot starts the next one. A test that
-    // ran alone may leave cluster-wide state the next tests must not see, such as cert-manager, or
-    // in cluster-wide mode its operator, which watches every namespace.
     try {
         testVariables.libraries.tools.kubectlDeleteTestNamespaces(clusterKubeconfig, testName)
         if (ownCluster) {
-            testVariables.libraries.tools.kubectlDeleteCertManager(clusterKubeconfig)
+            if (!testVariables.platform_cert_manager) {
+                testVariables.libraries.tools.kubectlDeleteCertManager(clusterKubeconfig)
+            }
             if (clusterWide) {
                 testVariables.libraries.tools.kubectlDeleteClusterWideOperator(clusterKubeconfig, "${testVariables.operator}-operator")
             }
@@ -1270,7 +1269,7 @@ Map startClusterLoad(Map testVariables, String clusterSuffix, String kubeconfig)
         samples : "cluster-load-${clusterSuffix}.samples"
     ]
     try {
-        load.tools.startClusterLoadSampler(kubeconfig, "${env.WORKSPACE}/${load.samples}", settings.interval)
+        load.tools.startNodeMetricsSampler(kubeconfig, "${env.WORKSPACE}/${load.samples}", settings.interval)
         return load
     } catch (org.jenkinsci.plugins.workflow.steps.FlowInterruptedException exc) {
         throw exc
@@ -1288,7 +1287,7 @@ void finishClusterLoad(Map testVariables, String clusterSuffix, Map load) {
     }
     def clusterName = getClusterFullName(testVariables.cluster_name, clusterSuffix)
     try {
-        load.tools.stopClusterLoadSampler("${env.WORKSPACE}/${load.samples}")
+        load.tools.stopNodeMetricsSampler("${env.WORKSPACE}/${load.samples}")
         def s = load.tools.clusterLoadSummary("${env.WORKSPACE}/${load.samples}", load.limits)
         if (s.samples == '0') {
             echo "Cluster load on ${clusterName}: no samples (is metrics-server running?)"
@@ -1367,6 +1366,11 @@ void clusterRunner(String clusterSuffix, Map testVariables) {
 
                 echo "=========================[ Creating cluster ${getClusterFullName(testVariables.cluster_name, clusterSuffix)} ]========================="
                 createCluster.call()
+                if (testVariables.skip_kubeconfig) {
+                    sh(returnStatus: true, script: "kubectl config view --raw > '${clusterCfg.kubeconfig}'")
+                }
+                // cert-manager installed with the cluster (Rancher) belongs to the platform.
+                testVariables.platform_cert_manager = testVariables.libraries.tools.kubectlHasCertManager(clusterCfg.kubeconfig)
                 load = startClusterLoad(testVariables, clusterSuffix, clusterCfg.kubeconfig)
             }
 

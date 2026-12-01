@@ -493,10 +493,13 @@ void kubectlDeleteClusterWideOperator(String kubeconfig, String operatorNamespac
     }
 }
 
-// Removes cert-manager after a test that ran alone on a shared cluster. Other tests expect the
-// operator to issue its own certificates, which it does only without cert-manager. Bash tests leave
-// cert-manager behind with SKIP_DELETE=1. Selects by the label of the upstream manifests, so it
-// needs no version.
+Boolean kubectlHasCertManager(String kubeconfig) {
+    withEnv(["KUBECONFIG=${kubeconfig}"]) {
+        return sh(returnStatus: true, script: 'kubectl get namespace cert-manager --request-timeout=10s >/dev/null 2>&1') == 0
+    }
+}
+
+// The operator issues its own certificates only without cert-manager.
 void kubectlDeleteCertManager(String kubeconfig) {
     withEnv(["KUBECONFIG=${kubeconfig}"]) {
         sh '''
@@ -518,10 +521,8 @@ void kubectlDeleteCertManager(String kubeconfig) {
     }
 }
 
-// Cluster load sampling. A background loop on the agent appends `kubectl top nodes` to a samples
-// file every intervalSeconds: <epoch> <node> <cpu cores> <cpu%> <memory> <memory%>.
-// GKE has metrics-server by default; on a cluster without it the file stays empty.
-void startClusterLoadSampler(String kubeconfig, String samplesFile, Integer intervalSeconds) {
+// Samples: <epoch> <node> <cpu cores> <cpu%> <memory> <memory%>. Empty without metrics-server.
+void startNodeMetricsSampler(String kubeconfig, String samplesFile, Integer intervalSeconds) {
     // Written once here: the slots of a cluster read it at the same time.
     writeFile file: "${samplesFile}.awk", text: clusterLoadAwk()
     withEnv([
@@ -546,7 +547,7 @@ void startClusterLoadSampler(String kubeconfig, String samplesFile, Integer inte
     }
 }
 
-void stopClusterLoadSampler(String samplesFile) {
+void stopNodeMetricsSampler(String samplesFile) {
     withEnv(["LOAD_SAMPLES=${samplesFile}"]) {
         sh '''
             if [ -f "$LOAD_SAMPLES.pid" ]; then
