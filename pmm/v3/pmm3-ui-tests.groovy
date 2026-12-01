@@ -223,8 +223,16 @@ pipeline {
             parallel {
                 stage('Setup Server Instance') {
                     steps {
+                        script {
+                            // pmm-qa branches older than percona/pmm-qa#1866 keep these files in codeceptjs-e2e
+                            env.UI_ENV_DIR = sh(returnStdout: true, script: '''
+                                UI_ENV_DIR=qa-integration/ui-tests-env
+                                [ -d "$UI_ENV_DIR" ] || UI_ENV_DIR=codeceptjs-e2e
+                                echo "$UI_ENV_DIR"
+                            ''').trim()
+                        }
                         withCredentials([aws(accessKeyVariable: 'AWS_ACCESS_KEY_ID', credentialsId: 'AMI/OVF', secretKeyVariable: 'AWS_SECRET_ACCESS_KEY')]) {
-                            dir('codeceptjs-e2e') {
+                            dir(env.UI_ENV_DIR) {
                                 sh """
                                     docker network create pmm-qa || true
                                     aws ecr-public get-login-password --region us-east-1 | docker login -u AWS --password-stdin public.ecr.aws/e7j3v3n0
@@ -240,7 +248,7 @@ pipeline {
                         sh '''
                             timeout 60 bash -c 'until [ "$(curl -s -o /dev/null -w "%{http_code}" --user "admin:${ADMIN_PASSWORD}" http://127.0.0.1/v1/server/readyz)" = "200" ]; do sleep 5; done'
                         '''
-                        dir('codeceptjs-e2e') {
+                        dir(env.UI_ENV_DIR) {
                             sh '''
                                 bash -x testdata/db_setup.sh
                             '''
@@ -338,7 +346,7 @@ pipeline {
                 docker exec pmm-server cat /srv/logs/pmm-agent.log > pmm-agent-full.log || true
                 docker stop webhookd || true
                 docker rm webhookd || true
-                cd codeceptjs-e2e && docker compose down || true
+                [ -z "$UI_ENV_DIR" ] || (cd "$UI_ENV_DIR" && docker compose down) || true
                 docker rm -f $(sudo docker ps -a -q) || true
                 docker volume rm $(sudo docker volume ls -q) || true
                 sudo chown -R ec2-user:ec2-user . || true
