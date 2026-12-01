@@ -3,12 +3,11 @@ library changelog: false, identifier: 'lib@master', retriever: modernSCM([
     remote: 'https://github.com/Percona-Lab/jenkins-pipelines.git'
 ]) _
 
-void runAMIStagingStart(AMI_ID, PMM_QA_GIT_BRANCH, ENABLE_TESTING_REPO, AMI_UPGRADE_TESTING_INSTANCE) {
+void runAMIStagingStart(AMI_ID, PMM_QA_GIT_BRANCH, ENABLE_TESTING_REPO) {
     amiStagingJob = build job: 'pmm-ami-staging-start', parameters: [
         string(name: 'AMI_ID', value: AMI_ID),
         string(name: 'ENABLE_TESTING_REPO', value: ENABLE_TESTING_REPO),
-        string(name: 'PMM_QA_GIT_BRANCH', value: PMM_QA_GIT_BRANCH),
-        string(name: 'AMI_UPGRADE_TESTING_INSTANCE', value: AMI_UPGRADE_TESTING_INSTANCE)
+        string(name: 'PMM_QA_GIT_BRANCH', value: PMM_QA_GIT_BRANCH)
     ]
     env.AMI_INSTANCE_ID = amiStagingJob.buildVariables.INSTANCE_ID
     env.AMI_INSTANCE_IP = amiStagingJob.buildVariables.PUBLIC_IP
@@ -137,38 +136,6 @@ pipeline {
     agent {
         label 'agent-amd64'
     }
-    environment {
-        REMOTE_AWS_MYSQL_USER=credentials('pmm-dev-mysql-remote-user')
-        REMOTE_AWS_MYSQL_PASSWORD=credentials('pmm-dev-remote-password')
-        REMOTE_AWS_MYSQL57_HOST=credentials('pmm-dev-mysql57-remote-host')
-        REMOTE_MYSQL_HOST=credentials('mysql-remote-host')
-        REMOTE_MYSQL_USER=credentials('mysql-remote-user')
-        REMOTE_MYSQL_PASSWORD=credentials('mysql-remote-password')
-        REMOTE_MONGODB_HOST=credentials('qa-remote-mongodb-host')
-        REMOTE_MONGODB_USER=credentials('qa-remote-mongodb-user')
-        REMOTE_MONGODB_PASSWORD=credentials('qa-remote-mongodb-password')
-        REMOTE_POSTGRESQL_HOST=credentials('qa-remote-pgsql-host')
-        REMOTE_POSTGRESQL_USER=credentials('qa-remote-pgsql-user')
-        REMOTE_POSTGRESSQL_PASSWORD=credentials('qa-remote-pgsql-password')
-        REMOTE_PROXYSQL_HOST=credentials('qa-remote-proxysql-host')
-        REMOTE_PROXYSQL_USER=credentials('qa-remote-proxysql-user')
-        REMOTE_PROXYSQL_PASSWORD=credentials('qa-remote-proxysql-password')
-        INFLUXDB_ADMIN_USER=credentials('influxdb-admin-user')
-        INFLUXDB_ADMIN_PASSWORD=credentials('influxdb-admin-password')
-        INFLUXDB_USER=credentials('influxdb-user')
-        INFLUXDB_USER_PASSWORD=credentials('influxdb-user-password')
-        MONITORING_HOST=credentials('monitoring-host')
-        MAILOSAUR_API_KEY=credentials('MAILOSAUR_API_KEY')
-        MAILOSAUR_SERVER_ID=credentials('MAILOSAUR_SERVER_ID')
-        MAILOSAUR_SMTP_PASSWORD=credentials('MAILOSAUR_SMTP_PASSWORD')
-        PMM_QA_AURORA2_MYSQL_HOST=credentials('PMM_QA_AURORA2_MYSQL_HOST')
-        PMM_QA_AURORA2_MYSQL_PASSWORD=credentials('PMM_QA_AURORA2_MYSQL_PASSWORD')
-        PMM_QA_AWS_ACCESS_KEY_ID=credentials('PMM_QA_AWS_ACCESS_KEY_ID')
-        PMM_QA_AWS_ACCESS_KEY=credentials('PMM_QA_AWS_ACCESS_KEY')
-        GCP_SERVER_IP=credentials('GCP_SERVER_IP')
-        GCP_USER=credentials('GCP_USER')
-        GCP_USER_PASSWORD=credentials('GCP_USER_PASSWORD')
-    }
     parameters {
         string(
             defaultValue: '',
@@ -194,10 +161,6 @@ pipeline {
             choices: ['no', 'yes'],
             description: 'Enable Testing Repo, for RC testing',
             name: 'ENABLE_TESTING_REPO')
-        choice(
-            choices: ['true', 'false'],
-            description: 'Enable to setup Docker-compose for remote instances',
-            name: 'AMI_UPGRADE_TESTING_INSTANCE')
     }
     options {
         skipDefaultCheckout()
@@ -218,13 +181,12 @@ pipeline {
                     sudo rsync -a ${env.WORKSPACE}/ /srv/pmm-qa/
                     sudo curl -o /srv/pmm-qa/get_download_link.sh https://raw.githubusercontent.com/Percona-QA/percona-qa/master/get_download_link.sh
                     sudo chmod 755 /srv/pmm-qa/get_download_link.sh
-                    sudo ln -sf /usr/bin/chromium-browser /usr/bin/chromium
                 '''
             }
         }
         stage('Start AMI Server') {
             steps {
-                runAMIStagingStart(amiID, PMM_QA_GIT_BRANCH, ENABLE_TESTING_REPO, AMI_UPGRADE_TESTING_INSTANCE)
+                runAMIStagingStart(amiID, PMM_QA_GIT_BRANCH, ENABLE_TESTING_REPO)
                 customSetupAMIInstance(AMI_INSTANCE_IP)
             }
         }
@@ -285,22 +247,6 @@ pipeline {
                 checkUpgrade(SERVER_VERSION, "pre");
             }
         }
-        stage('Run UI Upgrade Tests') {
-            steps {
-                dir('codeceptjs-e2e') {
-                    withCredentials([[$class: 'AmazonWebServicesCredentialsBinding', accessKeyVariable: 'AWS_ACCESS_KEY_ID', credentialsId: 'PMM_AWS_DEV', secretKeyVariable: 'AWS_SECRET_ACCESS_KEY']]) {
-                        sh '''
-                            npm ci
-                            envsubst < env.list > env.generated.list
-                            sed -i 's+http://localhost/+${env.PMM_UI_URL}/+g' pr.codecept.js
-                            export PWD=\$(pwd);
-                            export CHROMIUM_PATH=/usr/bin/chromium
-                            ./node_modules/.bin/codeceptjs run --reporter mocha-multi -c pr.codecept.js --grep '@ami-upgrade'
-                        '''
-                    }
-                }
-            }
-        }
         stage('Check Packages after Upgrade') {
             steps {
                 checkUpgrade(PMM_SERVER_LATEST, "post");
@@ -309,14 +255,6 @@ pipeline {
         stage('Check Client Upgrade') {
             steps {
                 checkClientAfterUpgrade(PMM_SERVER_LATEST);
-                dir('codeceptjs-e2e') {
-                    sh '''
-                        export PWD=\$(pwd);
-                        export CHROMIUM_PATH=/usr/bin/chromium
-                        sleep 30
-                        ./node_modules/.bin/codeceptjs run --reporter mocha-multi -c pr.codecept.js --grep '(?=.*@post-client-upgrade)(?=.*@ami-upgrade)'
-                    '''
-                }
             }
         }
     }
@@ -346,27 +284,15 @@ pipeline {
             }
             script {
                 if (currentBuild.result == null || currentBuild.result == 'SUCCESS') {
-                    junit 'codeceptjs-e2e/tests/output/*.xml'
                     slackSend channel: '#pmm-notifications', color: '#00FF00', message: "[${JOB_NAME}]: build finished - ${BUILD_URL} "
                     archiveArtifacts artifacts: 'logs.zip'
                     archiveArtifacts artifacts: 'pmm-agent.log'
                 } else {
-                    junit 'codeceptjs-e2e/tests/output/*.xml'
                     slackSend channel: '#pmm-notifications', color: '#FF0000', message: "[${JOB_NAME}]: build ${currentBuild.result} - ${BUILD_URL}"
                     archiveArtifacts artifacts: 'logs.zip'
                     archiveArtifacts artifacts: 'pmm-agent.log'
-                    archiveArtifacts artifacts: 'codeceptjs-e2e/tests/output/*.png'
                 }
             }
-            /*
-            allure([
-                includeProperties: false,
-                jdk: '',
-                properties: [],
-                reportBuildPolicy: 'ALWAYS',
-                results: [[path: 'tests/output/allure']]
-            ])
-            */
         }
     }
 }

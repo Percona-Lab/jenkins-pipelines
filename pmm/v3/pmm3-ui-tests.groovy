@@ -209,10 +209,6 @@ pipeline {
                     userRemoteConfigs: [[url: 'https://github.com/percona/pmm-qa.git']],
                     extensions: [[$class: 'CloneOption', shallow: true, depth: 1]],
                 ]
-
-                sh '''
-                    sudo ln -s /usr/bin/chromium-browser /usr/bin/chromium
-                '''
             }
         }
         stage('Checkout Commit') {
@@ -298,53 +294,14 @@ pipeline {
                     '''
             }
         }
-        stage('Setup') {
-            parallel {
-                stage('Connectivity check') {
-                    steps {
-                        sh '''
-                            if ! timeout 100 bash -c "until curl -sf ${PMM_URL}/v1/server/readyz; do sleep 1; done"; then
-                                echo "PMM Server did not pass the connectivity check" >&2
-                                exit 1
-                            fi
-                          '''
-                    }
-                }
-                stage('Setup Node') {
-                    steps {
-                        dir('codeceptjs-e2e') {
-                            sh '''
-                                npm ci
-                                envsubst < env.list > env.generated.list
-                            '''
-                        }
-                    }
-                }
-            }
-        }
-        stage('Run UI Tests Tagged') {
-            options {
-                timeout(time: 60, unit: "MINUTES")
-            }
+        stage('Connectivity check') {
             steps {
-                script {
-                    env.CODECEPT_TAG = "'" + "${TAG}" + "'"
-                }
-                withCredentials([aws(accessKeyVariable: 'BACKUP_LOCATION_ACCESS_KEY', credentialsId: 'BACKUP_E2E_TESTS', secretKeyVariable: 'BACKUP_LOCATION_SECRET_KEY'), aws(accessKeyVariable: 'AWS_ACCESS_KEY_ID', credentialsId: 'PMM_AWS_DEV', secretKeyVariable: 'AWS_SECRET_ACCESS_KEY')]) {
-                    dir('codeceptjs-e2e') {
-                        sh """
-                            sed -i 's+http://localhost/+${env.PMM_UI_URL}/+g' pr.codecept.js
-                            export PWD=\$(pwd);
-                            export PATH=\$PATH:/usr/sbin
-                            if [[ "\$CLIENT_VERSION" != 3-dev-latest ]]; then
-                               export PATH="`pwd`/pmm-client/bin:$PATH"
-                            fi
-                            export CHROMIUM_PATH=/usr/bin/chromium
-                            # A tag fully migrated to Playwright has no CodeceptJS tests left; the next stage runs it.
-                            DONT_FAIL_ON_EMPTY_RUN=true ./node_modules/.bin/codeceptjs run --reporter mocha-multi -c pr.codecept.js --grep ${CODECEPT_TAG}
-                        """
-                    }
-                }
+                sh '''
+                    if ! timeout 100 bash -c "until curl -sf ${PMM_URL}/v1/server/readyz; do sleep 1; done"; then
+                        echo "PMM Server did not pass the connectivity check" >&2
+                        exit 1
+                    fi
+                '''
             }
         }
         stage('Run Playwright UI Tests Tagged') {
@@ -387,7 +344,7 @@ pipeline {
                 sudo chown -R ec2-user:ec2-user . || true
             '''
             script {
-                env.PATH_TO_REPORT_RESULTS = 'codeceptjs-e2e/tests/output/*.xml, e2e_tests/output/junit.xml'
+                env.PATH_TO_REPORT_RESULTS = 'e2e_tests/output/junit.xml'
                 archiveArtifacts artifacts: 'pmm-managed-full.log'
                 archiveArtifacts artifacts: 'pmm-agent-full.log'
                 archiveArtifacts artifacts: 'logs.zip'
@@ -398,19 +355,9 @@ pipeline {
                     error "No test report files found at path: ${PATH_TO_REPORT_RESULTS}"
                 }
             }
-            /*
-            allure([
-                includeProperties: false,
-                jdk: '',
-                properties: [],
-                reportBuildPolicy: 'ALWAYS',
-                results: [[path: 'tests/output/allure']]
-            ])
-            */
         }
         failure {
             script {
-                archiveArtifacts artifacts: 'codeceptjs-e2e/tests/output/*.png'
                 slackSend botUser: true, channel: '#pmm-notifications', color: '#FF0000', message: "[${JOB_NAME}]: build ${currentBuild.result}, URL: ${BUILD_URL}"
             }
         }

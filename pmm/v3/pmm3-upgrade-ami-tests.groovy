@@ -77,7 +77,7 @@ pipeline {
     parameters {
         string(
             defaultValue: 'main',
-            description: 'Tag/Branch for pmm-qa (post-upgrade UI tests in codeceptjs-e2e/)',
+            description: 'Tag/Branch for pmm-qa repository for the UI tests (Playwright in e2e_tests/)',
             name: 'PMM_QA_GIT_BRANCH')
         booleanParam(
             defaultValue: true,
