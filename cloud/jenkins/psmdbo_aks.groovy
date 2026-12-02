@@ -93,7 +93,7 @@ pipeline {
                         platform_version      : PLATFORM_VER,
                         region                : params.AKS_LOCATION ?: getLocation(JOB_NAME),
                         cluster_wide          : CLUSTER_WIDE,
-                        tests_per_cluster     : (params.TESTS_PER_CLUSTER ?: '3') as Integer,
+                        tests_per_cluster     : TESTS_PER_CLUSTER as Integer,
                         pillar_version        : PILLAR_VERSION,
                         git_branch            : GIT_BRANCH,
                         source_repo           : sourceRepo,
