@@ -224,7 +224,7 @@ void validateTestVariables(Map testVariables) {
     }
 
     def platform = testVariables.platform.toLowerCase()
-    def validPlatforms = ['aks', 'doks', 'eks', 'gke', 'minikube', 'openshift', 'rancher']
+    def validPlatforms = ['aks', 'doks', 'eks', 'gke', 'minikube', 'nkp', 'openshift', 'rancher']
     if (!(platform in validPlatforms)) {
         error("Unsupported platform: ${testVariables.platform}")
     }
