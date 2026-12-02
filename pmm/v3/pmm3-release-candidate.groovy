@@ -143,6 +143,7 @@ pipeline {
         )
     }
     options {
+        buildDiscarder(logRotator(numToKeepStr: '30'))
         skipStagesAfterUnstable()
     }
     stages {
@@ -414,7 +415,7 @@ CVE Scan Reports: ${env.SCAN_REPORT_URL}
                       """
         }
         failure {
-            slackSend botUser: true, channel: env.NOTIFICATION_CHANNEL, color: '#FF0000', message: "[${JOB_NAME}]: PMM ${VERSION} RC build failed :fire: \nBuild URL: ${BUILD_URL}"
+            slackSend botUser: true, channel: env.NOTIFICATION_CHANNEL, color: '#FF0000', message: "[${JOB_NAME}]: PMM ${env.VERSION ?: 'unknown'} RC build failed :fire: \nBuild URL: ${BUILD_URL}"
         }
     }
 }

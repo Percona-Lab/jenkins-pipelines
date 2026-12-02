@@ -319,7 +319,7 @@ timestamps {
     }
 
     // The runner asserts the upgraded server reports PMM_SERVER_LATEST. An RC image
-    // carries its release version, while pmm-submodules VERSION has already moved to the next one.
+    // carries its release version, while pmm-submodules main/VERSION has already moved to the next one.
     amiUpgradeBranches(branches, serverImage, isRc ? version : latestDevVersion)
 
     branches['nightly / gssapi'] = suite('nightly / gssapi', 'pmm3-ui-tests-nightly-gssapi', [

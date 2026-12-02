@@ -19,8 +19,8 @@ pipeline {
                     sh '''
                         export GIT_SSH_COMMAND="/usr/bin/ssh -i ${SSHKEY} -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null"
                         
-                        # Clone the default branch and update submodules
-                        git clone --single-branch git@github.com:Percona-Lab/pmm-submodules .
+                        # Clone main and update submodules
+                        git clone --single-branch --branch main git@github.com:Percona-Lab/pmm-submodules .
                         git submodule update --remote --init --jobs 10
                         git submodule status
                         git status --untracked-files=all --ignore-submodules=none
