@@ -823,17 +823,11 @@ Integer claimNextSkippedTest(List tests, String clusterSuffix) {
     }
 }
 
-// For slots: returns the next test a slot on clusterSuffix may start, null when no test is left,
-// or a wait: -1 an ownCluster test or a lock, -2 the cluster load, -3 a test started on the cluster
-// less than guard.admitAfterStart seconds ago (or the slot did not read the load).
-// - An ownCluster test starts only on a cluster with nothing running, and nothing else starts
-//   next to it. Pending ownCluster tests come first in the queue, so a busy cluster waits for
-//   them instead of starting other tests, and they are not starved.
-// - A test with locks does not start while a test with one of those locks runs on the cluster.
-// - With a start guard (startClusterLoad), a test starts next to running tests only when the slot
-//   read the load (loadChecked), busyReason (clusterBusyReason) is null and the previous start was
-//   guard.admitAfterStart seconds ago. A cluster with nothing running always starts a test.
-// A load wait ends with any other result, so the cluster's wait total counts only load waits.
+// The next test id for a slot, null when no test is left, or a wait: -1 an ownCluster test or a
+// lock, -2 the cluster load, -3 the ramp-up after the previous start.
+// - A waiting ownCluster test stops busy clusters from starting others, so it is not starved.
+// - The guard (startClusterLoad) applies only next to running tests: an empty cluster always
+//   starts one. Without a guard the slots work as before.
 @com.cloudbees.groovy.cps.NonCPS
 Integer claimNextTestForSlot(List tests, String clusterSuffix, Map guard = null, Boolean loadChecked = false, String busyReason = null) {
     synchronized (tests) {
@@ -940,6 +934,15 @@ Boolean startGuardUnknownChanged(List tests, Map guard, Boolean unknown) {
         def changed = guard.unknown != unknown
         guard.unknown = unknown
         return changed
+    }
+}
+
+// True when the sampler wrote a state for the cluster before but has no recent one now.
+@com.cloudbees.groovy.cps.NonCPS
+Boolean startGuardSamplerStopped(List tests, Map guard, Boolean recent) {
+    synchronized (tests) {
+        guard.sampled = guard.sampled || recent
+        return guard.sampled && !recent
     }
 }
 
@@ -1392,7 +1395,7 @@ Map startClusterLoad(Map testVariables, String clusterSuffix, String kubeconfig)
         settings: settings,
         samples : "cluster-load-${clusterSuffix}.samples",
         guard   : [admitAfterStart: settings.admitAfterStart, lastStart: 0L, waitingSince: null,
-                   waits: 0, waitedMillis: 0L, note: null, unknown: false]
+                   waits: 0, waitedMillis: 0L, note: null, unknown: false, sampled: false]
     ]
     try {
         load.tools.startNodeMetricsSampler(kubeconfig, "${env.WORKSPACE}/${load.samples}", settings.interval,
@@ -1407,15 +1410,19 @@ Map startClusterLoad(Map testVariables, String clusterSuffix, String kubeconfig)
 }
 
 // Why a slot must not start a test next to the running ones, or null when the cluster has room.
-// Also null without a state from the sampler (no metrics-server yet, the sampler stopped); the log
-// says when that starts and ends.
+// Without node samples (no metrics-server) the guard checks only Unschedulable pods. A sampler that
+// stopped writing its state keeps the cluster busy.
 String clusterBusyReason(Map testVariables, Map load, String clusterName) {
     def state = load.tools.clusterBusyState("${env.WORKSPACE}/${load.samples}", load.settings.interval)
+    if (startGuardSamplerStopped(testVariables.tests, load.guard, state != null)) {
+        return 'no recent state from the load sampler'
+    }
+    state = state ?: 'unknown'
     def unknown = state == 'unknown'
     // An Unschedulable reason says nothing about the node samples: keep the last known/unknown.
     if (!state.startsWith('unschedulable') && startGuardUnknownChanged(testVariables.tests, load.guard, unknown)) {
         echo unknown ?
-            "${clusterName}: no node load samples (no metrics-server, or the load sampler stopped), starting tests without the node load check" :
+            "${clusterName}: no node load samples (no metrics-server?), starting tests without the node load check" :
             "${clusterName}: node load samples are back"
     }
     return (unknown || state == 'free') ? null : state

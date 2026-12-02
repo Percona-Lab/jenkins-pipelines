@@ -570,11 +570,11 @@ done
 '''
 }
 
-// Reads the node samples and the unschedulable pod lines (told apart by their fields) and prints
-// why a new test must wait, "free", or "unknown" when there was never a node sample. Busy needs
-// two samples in a row: one sample can catch a short spike or a pod that is still being placed.
-// Node samples that stopped coming count as busy: under load `kubectl top` times out. A sample
-// cycle can take two kubectl timeouts (20s each) longer than the interval, hence the 40s slack.
+// Prints why a new test must wait, "free", or "unknown" when there was never a node sample.
+// - Busy needs two samples in a row: one can catch a short spike or a pod still being placed.
+// - Under load kubectl times out, so node samples that stopped coming count as busy, and
+//   Unschedulable pods count until a pod query shows none.
+// - The 40s slack covers two kubectl timeouts in one sample cycle.
 String clusterBusyAwk() {
     return '''
 NF == 6 && $4 ~ /%$/ && $6 ~ /%$/ {
@@ -589,7 +589,7 @@ NF == 6 && $4 ~ /%$/ && $6 ~ /%$/ {
 }
 END {
     gap = 2 * interval + 40
-    if (pods > 0 && prev_pods > 0 && now - pods_ts <= gap && pods_ts - prev_pods_ts <= gap) {
+    if (pods > 0 && prev_pods > 0 && pods_ts - prev_pods_ts <= gap) {
         printf "unschedulable pods: %d (%s)\\n", pods, pod
     } else if (ts == "") {
         print "unknown"
@@ -605,9 +605,9 @@ END {
 '''
 }
 
-// The start guard state the sampler wrote after its last sample: "free", a reason to wait, or
-// "unknown" when there is no recent state (the sampler stopped). A sample cycle can take two kubectl
-// timeouts (20s each) longer than the interval.
+// The start guard state the sampler wrote after its last sample: "free", a reason to wait,
+// "unknown" without node samples, or null when there is no recent state. A sample cycle can take
+// two kubectl timeouts (20s each) longer than the interval.
 String clusterBusyState(String samplesFile, Integer intervalSeconds) {
     def state = ''
     try {
@@ -620,7 +620,7 @@ String clusterBusyState(String samplesFile, Integer intervalSeconds) {
     def parts = state.split(' ', 2)
     def recent = parts.size() == 2 && parts[0] ==~ /\d+/ &&
         (parts[0] as Long) * 1000L >= System.currentTimeMillis() - 1000L * (3 * intervalSeconds + 40)
-    return recent ? parts[1] : 'unknown'
+    return recent ? parts[1] : null
 }
 
 void stopNodeMetricsSampler(String samplesFile) {
