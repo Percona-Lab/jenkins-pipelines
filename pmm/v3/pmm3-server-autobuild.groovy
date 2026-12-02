@@ -165,7 +165,7 @@ pipeline {
             script {
                 slackSend botUser: true, channel: '#pmm-notifications', color: '#00FF00', message: "[${JOB_NAME}]: build finished - ${IMAGE}, URL: ${BUILD_URL}"
                 if (params.DESTINATION == "testing") {
-                    currentBuild.description = "RC Build v3, Image:" + env.IMAGE
+                    currentBuild.description = "RC Build PMM 3, Image:" + env.IMAGE
                     slackSend botUser: true, channel: '#pmm-qa', color: '#00FF00', message: "[${JOB_NAME}]: RC build finished - ${IMAGE}, URL: ${BUILD_URL}"
                 }
             }
