@@ -477,6 +477,47 @@ ENDSSH
                 }
             }
         }        
+        stage('Create release notes short link') {
+            steps {
+                // per.co.na/pmm/<version> points to the release notes; the post-release job checks it (PMM-T2201).
+                catchError(buildResult: 'SUCCESS', stageResult: 'FAILURE') {
+                    withCredentials([string(credentialsId: 'SHORTIO_API_KEY', variable: 'SHORTIO_API_KEY')]) {
+                        sh '''
+                            set +x
+                            if ! echo "${VERSION}" | grep -Eq '^[0-9]+[.][0-9]+[.][0-9]+$'; then
+                                echo "${VERSION} is not X.Y.Z and its release notes page has another name: create per.co.na/pmm/${VERSION} by hand"
+                                exit 0
+                            fi
+                            SHORT_PATH="pmm/${VERSION}"
+                            TARGET="https://docs.percona.com/percona-monitoring-and-management/3/release-notes/${VERSION}.html"
+                            code=$(curl -sS --max-time 30 -o expand.json -w '%{http_code}' -H "authorization: ${SHORTIO_API_KEY}" "https://api.short.io/links/expand?domain=per.co.na&path=${SHORT_PATH}")
+                            if [ "${code}" = "200" ]; then
+                                echo "per.co.na/${SHORT_PATH} already exists"
+                            elif [ "${code}" = "404" ]; then
+                                body=$(printf '{"domain":"per.co.na","path":"%s","originalURL":"%s","title":"PMM %s release notes"}' "${SHORT_PATH}" "${TARGET}" "${VERSION}")
+                                code=$(curl -sS --max-time 30 -o create.json -w '%{http_code}' -X POST -H "authorization: ${SHORTIO_API_KEY}" -H 'content-type: application/json' -d "${body}" https://api.short.io/links)
+                                if [ "${code}" != "200" ]; then
+                                    echo "Short.io returned HTTP ${code} when creating per.co.na/${SHORT_PATH}:"
+                                    cat create.json
+                                    exit 1
+                                fi
+                                echo "Created per.co.na/${SHORT_PATH}"
+                            else
+                                echo "Short.io returned HTTP ${code} when looking up per.co.na/${SHORT_PATH}:"
+                                cat expand.json
+                                exit 1
+                            fi
+                            location=$(curl -sS --max-time 30 -o /dev/null -w '%{redirect_url}' "https://per.co.na/${SHORT_PATH}")
+                            echo "per.co.na/${SHORT_PATH} -> ${location}"
+                            if [ "${location}" != "${TARGET}" ]; then
+                                echo "Expected ${TARGET}: fix the link in Short.io"
+                                exit 1
+                            fi
+                        '''
+                    }
+                }
+            }
+        }
         stage('Scan Image for Vulnerabilities') {
             steps {
                 script {
