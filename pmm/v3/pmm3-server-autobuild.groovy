@@ -9,7 +9,7 @@ pipeline {
     }
     parameters {
         string(
-            defaultValue: 'v3',
+            defaultValue: 'main',
             description: 'Tag/Branch for pmm-submodules repository',
             name: 'GIT_BRANCH')
         choice(
@@ -124,7 +124,7 @@ pipeline {
         stage('Trigger a devcontainer build') {
             when {
                 // a guard to avoid unnecessary builds
-                expression { params.GIT_BRANCH == "v3" && params.DESTINATION == "experimental" }
+                expression { params.GIT_BRANCH == "main" && params.DESTINATION == "experimental" }
             }
             steps {
                 withCredentials([string(credentialsId: 'GITHUB_API_TOKEN', variable: 'GITHUB_API_TOKEN')]) {

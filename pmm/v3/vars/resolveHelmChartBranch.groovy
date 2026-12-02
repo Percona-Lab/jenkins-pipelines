@@ -18,7 +18,7 @@ def call(String requested, String version) {
                     exit 0
                 fi
             done
-            # v3/VERSION moves on at the RC cut, but a release branch merges into
+            # pmm-submodules VERSION moves on at the RC cut, but a release branch merges into
             # main only with its release: until then the dev build still needs it.
             older=$(printf '%s\\n' $branches "$RELEASE_BRANCH" | sort -V | awk -v t="$RELEASE_BRANCH" '$0 == t { exit } { print }' | sort -rV)
             if [ -n "$older" ]; then

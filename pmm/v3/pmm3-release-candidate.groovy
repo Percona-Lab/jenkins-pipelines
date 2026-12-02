@@ -119,7 +119,7 @@ void deleteBranch(String SUBMODULE, String BRANCH) {
     }
 }
 
-String DEFAULT_BRANCH = 'v3'
+String DEFAULT_BRANCH = 'main'
 
 pipeline {
     agent {
@@ -152,8 +152,7 @@ pipeline {
             }
             steps {
                 script {
-                    // percona/pmm no longer has a v3 branch
-                    env.TARGET_BRANCH = (params.SUBMODULES_GIT_BRANCH == DEFAULT_BRANCH) ? 'main' : params.SUBMODULES_GIT_BRANCH
+                    env.TARGET_BRANCH = params.SUBMODULES_GIT_BRANCH
 
                     git branch: env.TARGET_BRANCH, credentialsId: 'GitHub SSH Key', poll: false, url: 'git@github.com:percona/pmm'
 
