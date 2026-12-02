@@ -1,11 +1,18 @@
-// Default to Hetzner
-String LABEL = 'docker-x64'
-String MICRO_LABEL = 'launcher-x64'
-
-if (params.CLOUD == 'AWS') {
-    LABEL = 'docker-32gb'
-    MICRO_LABEL = 'micro-amazon'
+// Worker labels: x86_64 is docker-x64 on Hetzner and docker-32gb on AWS.
+// aarch64 is docker-32gb-aarch64 on AWS for both CLOUD values. MICRO_LABEL (small orchestrator
+// worker) is always x86_64; it just drives the build, the actual docker run
+// happens on LABEL.
+if (!(params.ARCH in ['x86_64', 'aarch64'])) {
+    error("Unsupported ARCH '${params.ARCH}'; expected x86_64 or aarch64")
 }
+
+String LABEL
+if (params.ARCH == 'aarch64') {
+    LABEL = 'docker-32gb-aarch64'
+} else {
+    LABEL = (params.CLOUD == 'AWS') ? 'docker-32gb' : 'docker-x64'
+}
+String MICRO_LABEL = (params.CLOUD == 'AWS') ? 'micro-amazon' : 'launcher-x64'
 
 pipeline {
     parameters {
@@ -13,6 +20,10 @@ pipeline {
             choices: 'centos:8\noraclelinux:9\nubuntu:focal\nubuntu:jammy\nubuntu:noble\ndebian:bullseye\ndebian:bookworm\nasan',
             description: 'OS version for compilation',
             name: 'DOCKER_OS')
+        choice(
+            choices: 'x86_64\naarch64',
+            description: 'CPU architecture; selects the pxc-build image variant and the worker label.',
+            name: 'ARCH')
         choice(
             choices: 'RelWithDebInfo\nDebug',
             description: 'Type of build to produce',
@@ -97,22 +108,22 @@ pipeline {
 
                             for tarball in $(echo $COMPILE_BUILD_TAG_VAR); do
                                 if [[ $CMAKE_BUILD_TYPE == "Debug" ]] && [[ ${DOCKER_OS} != "asan" ]]; then
-                                    TARBALL=$(aws s3 ls pxb-build-cache/$tarball/ | grep x86_64-${DOCKER_OS//:/-}-debug | awk {'print $4'})
+                                    TARBALL=$(aws s3 ls pxb-build-cache/$tarball/ | grep ${ARCH}-${DOCKER_OS//:/-}-debug | awk {'print $4'})
                                     if [[ ! -z $TARBALL ]]; then
                                         break
                                     fi
                                 elif [[ $CMAKE_BUILD_TYPE == "RelWithDebInfo" ]] && [[ ${DOCKER_OS} != "asan" ]]; then
-                                    TARBALL+=$(aws s3 ls pxb-build-cache/$tarball/ | grep x86_64-${DOCKER_OS//:/-}.tar.gz | awk {'print $4'})
+                                    TARBALL+=$(aws s3 ls pxb-build-cache/$tarball/ | grep ${ARCH}-${DOCKER_OS//:/-}.tar.gz | awk {'print $4'})
                                     if [[ ! -z $TARBALL ]]; then
                                         break
                                     fi
                                 elif [[ $CMAKE_BUILD_TYPE == "Debug" ]] && [[ ${DOCKER_OS} == "asan" ]]; then
-                                    TARBALL+=$(aws s3 ls pxb-build-cache/$tarball/ | grep x86_64-${DOCKER_OS//:/-}-asan-debug | awk {'print $4'})
+                                    TARBALL+=$(aws s3 ls pxb-build-cache/$tarball/ | grep ${ARCH}-${DOCKER_OS//:/-}-asan-debug | awk {'print $4'})
                                     if [[ ! -z $TARBALL ]]; then
                                         break
                                     fi
                                 elif [[ $CMAKE_BUILD_TYPE == "RelWithDebInfo" ]] && [[ ${DOCKER_OS} == "asan" ]]; then
-                                    TARBALL+=$(aws s3 ls pxb-build-cache/$tarball/ | grep x86_64-${DOCKER_OS//:/-}-asan | awk {'print $4'})
+                                    TARBALL+=$(aws s3 ls pxb-build-cache/$tarball/ | grep ${ARCH}-${DOCKER_OS//:/-}-asan | awk {'print $4'})
                                     if [[ ! -z $TARBALL ]]; then
                                         break
                                     fi
@@ -133,7 +144,7 @@ pipeline {
                                     docker rm --force azurite || :
                                 fi
                                 ulimit -a
-                                ./docker/run-test ${DOCKER_OS}
+                                ./docker/run-test ${DOCKER_OS} ${ARCH}
                             "
                             echo Archive test: \$(date -u "+%s")
                             gzip sources/results/* || true
