@@ -1,11 +1,18 @@
-// Default to Hetzner
-String LABEL = 'docker-x64'
-String MICRO_LABEL = 'launcher-x64'
-
-if (params.CLOUD == 'AWS') {
-    LABEL = 'docker-32gb'
-    MICRO_LABEL = 'micro-amazon'
+// Worker labels: x86_64 is docker-x64 on Hetzner and docker-32gb on AWS.
+// aarch64 is docker-32gb-aarch64 on AWS for both CLOUD values. MICRO_LABEL (small orchestrator
+// worker) is always x86_64; it just drives the build, the actual docker build
+// + test happen on LABEL.
+if (!(params.ARCH in ['x86_64', 'aarch64'])) {
+    error("Unsupported ARCH '${params.ARCH}'; expected x86_64 or aarch64")
 }
+
+String LABEL
+if (params.ARCH == 'aarch64') {
+    LABEL = 'docker-32gb-aarch64'
+} else {
+    LABEL = (params.CLOUD == 'AWS') ? 'docker-32gb' : 'docker-x64'
+}
+String MICRO_LABEL = (params.CLOUD == 'AWS') ? 'micro-amazon' : 'launcher-x64'
 
 pipeline {
     parameters {
@@ -20,9 +27,13 @@ pipeline {
             name: 'BRANCH',
             trim: true)
         choice(
-            choices: 'oraclelinux:9\nubuntu:jammy\nubuntu:noble\ndebian:bookworm\ndebian:trixie',
+            choices: 'oraclelinux:9\nubuntu:jammy\nubuntu:noble\ndebian:bookworm\ndebian:trixie\namazonlinux:2023',
             description: 'OS version for compilation and testing',
             name: 'DOCKER_OS')
+        choice(
+            choices: 'x86_64\naarch64',
+            description: 'CPU architecture; selects the pxc-build image variant and the worker label.',
+            name: 'ARCH')
         choice(
             choices: 'both\ninnodb9x\nxtradb9x',
             description: 'MySQL server flavour for QA run (both runs innodb9x then xtradb9x)',
@@ -131,7 +142,7 @@ pipeline {
                                 if [ \$(docker ps -q | wc -l) -ne 0 ]; then
                                     docker ps -q | xargs docker stop --time 1 || :
                                 fi
-                                ./docker/run-build ${DOCKER_OS}
+                                ./docker/run-build ${DOCKER_OS} ${ARCH}
                             " 2>&1 | tee build.log
 
                             if [[ -f \$(ls sources/results/*.tar.gz | head -1) ]]; then
@@ -176,7 +187,7 @@ pipeline {
                                         docker rm --force azurite || :
                                     fi
                                     ulimit -a
-                                    ./docker/run-test ${DOCKER_OS}
+                                    ./docker/run-test ${DOCKER_OS} ${ARCH}
                                 "
                             }
 
