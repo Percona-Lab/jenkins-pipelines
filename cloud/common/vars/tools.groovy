@@ -521,30 +521,106 @@ void kubectlDeleteCertManager(String kubeconfig) {
     }
 }
 
-// Samples: <epoch> <node> <cpu cores> <cpu%> <memory> <memory%>. Empty without metrics-server.
-void startNodeMetricsSampler(String kubeconfig, String samplesFile, Integer intervalSeconds) {
-    // Written once here: the slots of a cluster read it at the same time.
+// Samples the cluster every intervalSeconds in a background loop (nodeMetricsSampler). The busiest
+// node at admitCpuPercent CPU or admitMemoryPercent memory counts as busy for the start guard.
+void startNodeMetricsSampler(String kubeconfig, String samplesFile, Integer intervalSeconds, Integer admitCpuPercent, Integer admitMemoryPercent) {
+    // Written once here: the slots of a cluster read them at the same time.
     writeFile file: "${samplesFile}.awk", text: clusterLoadAwk()
+    writeFile file: "${samplesFile}.busy.awk", text: clusterBusyAwk()
+    writeFile file: "${samplesFile}.sh", text: nodeMetricsSampler()
     withEnv([
         "KUBECONFIG=${kubeconfig}",
         "LOAD_SAMPLES=${samplesFile}",
-        "LOAD_INTERVAL=${intervalSeconds}"
+        "LOAD_INTERVAL=${intervalSeconds}",
+        "ADMIT_CPU=${admitCpuPercent}",
+        "ADMIT_MEMORY=${admitMemoryPercent}"
     ]) {
         // JENKINS_NODE_COOKIE and BUILD_ID keep Jenkins from killing the loop when this step ends.
         sh '''
-            rm -f "$LOAD_SAMPLES" "$LOAD_SAMPLES.pid"
-            touch "$LOAD_SAMPLES"
-            JENKINS_NODE_COOKIE=dontKillMe BUILD_ID=dontKillMe nohup bash -c '
-                while true; do
-                    now=$(date +%s)
-                    kubectl top nodes --no-headers --request-timeout=20s 2>/dev/null \
-                        | sed "s/^/$now /" >> "$LOAD_SAMPLES"
-                    sleep "$LOAD_INTERVAL"
-                done
-            ' </dev/null >/dev/null 2>&1 &
+            rm -f "$LOAD_SAMPLES" "$LOAD_SAMPLES.pid" "$LOAD_SAMPLES.unschedulable" "$LOAD_SAMPLES.busy"
+            touch "$LOAD_SAMPLES" "$LOAD_SAMPLES.unschedulable"
+            JENKINS_NODE_COOKIE=dontKillMe BUILD_ID=dontKillMe nohup bash "$LOAD_SAMPLES.sh" </dev/null >/dev/null 2>&1 &
             echo $! > "$LOAD_SAMPLES.pid"
         '''
     }
+}
+
+// The background loop of startNodeMetricsSampler. Each sample appends `kubectl top nodes` to the
+// samples file (<epoch> <node> <cpu cores> <cpu%> <memory> <memory%>, nothing without
+// metrics-server) and the Pending pods the scheduler cannot place to <samples>.unschedulable
+// (<epoch> <count> [<namespace>/<name> of the first]), then writes the start guard state to <samples>.busy
+// (<epoch> <clusterBusyAwk output>), which clusterBusyState reads.
+String nodeMetricsSampler() {
+    return '''
+set -o pipefail
+unschedulable='[.items[] | select([.status.conditions[]? | select(.type == "PodScheduled" and .reason == "Unschedulable")] | length > 0)]
+    | "\\(length)" + (if length > 0 then " \\(.[0].metadata.namespace)/\\(.[0].metadata.name)" else "" end)'
+while true; do
+    now=$(date +%s)
+    kubectl top nodes --no-headers --request-timeout=20s 2>/dev/null | sed "s/^/$now /" >> "$LOAD_SAMPLES"
+    if pods=$(kubectl get pods --all-namespaces --field-selector=status.phase=Pending -o json --request-timeout=20s 2>/dev/null \\
+        | jq -r "$unschedulable"); then
+        echo "$now $pods" >> "$LOAD_SAMPLES.unschedulable"
+    fi
+    state=$(awk -v now="$(date +%s)" -v interval="$LOAD_INTERVAL" -v cpu_limit="$ADMIT_CPU" -v mem_limit="$ADMIT_MEMORY" \\
+        -f "$LOAD_SAMPLES.busy.awk" "$LOAD_SAMPLES" "$LOAD_SAMPLES.unschedulable")
+    echo "$(date +%s) $state" > "$LOAD_SAMPLES.busy.tmp" && mv "$LOAD_SAMPLES.busy.tmp" "$LOAD_SAMPLES.busy"
+    sleep "$LOAD_INTERVAL"
+done
+'''
+}
+
+// Reads the node samples and the unschedulable pod lines (told apart by their fields) and prints
+// why a new test must wait, "free", or "unknown" when there was never a node sample. Busy needs
+// two samples in a row: one sample can catch a short spike or a pod that is still being placed.
+// Node samples that stopped coming count as busy: under load `kubectl top` times out. A sample
+// cycle can take two kubectl timeouts (20s each) longer than the interval, hence the 40s slack.
+String clusterBusyAwk() {
+    return '''
+NF == 6 && $4 ~ /%$/ && $6 ~ /%$/ {
+    if ($1 != ts) { prev_ts = ts; prev_cpu = cpu; prev_mem = mem; ts = $1; cpu = -1; mem = -1 }
+    c = $4 + 0
+    m = $6 + 0
+    if (c > cpu) cpu = c
+    if (m > mem) mem = m
+}
+(NF == 2 || NF == 3) && $2 ~ /^[0-9]+$/ {
+    prev_pods_ts = pods_ts; prev_pods = pods; pods_ts = $1; pods = $2 + 0; pod = $3
+}
+END {
+    gap = 2 * interval + 40
+    if (pods > 0 && prev_pods > 0 && now - pods_ts <= gap && pods_ts - prev_pods_ts <= gap) {
+        printf "unschedulable pods: %d (%s)\\n", pods, pod
+    } else if (ts == "") {
+        print "unknown"
+    } else if (now - ts > gap) {
+        printf "no node load sample for %ds\\n", now - ts
+    } else if (prev_ts != "" && ts - prev_ts <= gap \\
+        && (cpu >= cpu_limit || mem >= mem_limit) && (prev_cpu >= cpu_limit || prev_mem >= mem_limit)) {
+        printf "busiest node CPU %d%%, memory %d%%\\n", cpu, mem
+    } else {
+        print "free"
+    }
+}
+'''
+}
+
+// The start guard state the sampler wrote after its last sample: "free", a reason to wait, or
+// "unknown" when there is no recent state (the sampler stopped). A sample cycle can take two kubectl
+// timeouts (20s each) longer than the interval.
+String clusterBusyState(String samplesFile, Integer intervalSeconds) {
+    def state = ''
+    try {
+        state = readFile("${samplesFile}.busy").trim()
+    } catch (org.jenkinsci.plugins.workflow.steps.FlowInterruptedException exc) {
+        throw exc
+    } catch (ignored) {
+        // No state yet.
+    }
+    def parts = state.split(' ', 2)
+    def recent = parts.size() == 2 && parts[0] ==~ /\d+/ &&
+        (parts[0] as Long) * 1000L >= System.currentTimeMillis() - 1000L * (3 * intervalSeconds + 40)
+    return recent ? parts[1] : 'unknown'
 }
 
 void stopNodeMetricsSampler(String samplesFile) {
@@ -672,16 +748,20 @@ void addClusterLoadToAllure(String resultsDir, String samplesFile, Map limits) {
 
 // Sets the Allure host label to the cluster and thread to the slot in the results this attempt
 // wrote (newer than the marker file). The timeline groups tests by these labels; pytest sets them
-// to the agent's hostname and its own process. A problem here only prints a warning.
-void labelAllureResults(String resultsDir, String marker, String host, String thread) {
+// to the agent's hostname and its own process. loadWait, when set, adds a "Waited for cluster
+// load" parameter. A problem here only prints a warning.
+void labelAllureResults(String resultsDir, String marker, String host, String thread, String loadWait = '') {
     try {
-        withEnv(["RESULTS=${resultsDir}", "MARKER=${marker}", "LABEL_HOST=${host}", "LABEL_THREAD=${thread}"]) {
+        withEnv(["RESULTS=${resultsDir}", "MARKER=${marker}", "LABEL_HOST=${host}", "LABEL_THREAD=${thread}", "LOAD_WAIT=${loadWait ?: ''}"]) {
             sh '''
                 [ -d "$RESULTS" ] && [ -f "$MARKER" ] || exit 0
                 find "$RESULTS" -maxdepth 1 -name '*-result.json' -newer "$MARKER" | while read -r result; do
-                    jq --arg host "$LABEL_HOST" --arg thread "$LABEL_THREAD" '
+                    # excluded: Allure groups a retry with its earlier attempts only when their parameters match.
+                    jq --arg host "$LABEL_HOST" --arg thread "$LABEL_THREAD" --arg wait "$LOAD_WAIT" '
                         .labels = ([(.labels // [])[] | select(.name != "host" and .name != "thread")]
                             + [{"name": "host", "value": $host}, {"name": "thread", "value": $thread}])
+                        | .parameters = ((.parameters // [])
+                            + (if $wait == "" then [] else [{"name": "Waited for cluster load", "value": $wait, "excluded": true}] end))
                     ' "$result" > "$result.tmp" && mv "$result.tmp" "$result"
                 done
                 rm -f "$MARKER"
