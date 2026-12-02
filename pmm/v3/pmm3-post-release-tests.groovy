@@ -8,6 +8,8 @@ library changelog: false, identifier: 'v3lib@master', retriever: modernSCM(
   libraryPath: 'pmm/v3/'
 )
 
+import groovy.json.JsonBuilder
+
 // Checks what users get after a PMM 3 release: PMM_VERSION, or the newest percona/pmm-server
 // tag on Docker Hub. pmm3-release starts it when the release passes. The checks that need no
 // merge run at once; the ones that need the Version Service production PR or the Helm release PR
@@ -159,6 +161,10 @@ pipeline {
             choices: ['OpenShift', 'EKS'],
             description: 'Kubernetes platform of the HA builds',
             name: 'CLUSTER_TYPE')
+        booleanParam(
+            defaultValue: true,
+            description: 'On failure, fire the Investigator routine. Its own re-runs pass false.',
+            name: 'NOTIFY_INVESTIGATOR')
     }
     options {
         skipDefaultCheckout()
@@ -652,6 +658,49 @@ ENDSSH
                 def result = currentBuild.currentResult
                 slackSend botUser: true, channel: '#qa-automation', color: result == 'SUCCESS' ? '#00FF00' : '#FF0000',
                           message: "PMM ${env.PMM_SERVER_LATEST ?: params.PMM_VERSION} post-release tests: ${result}. ${env.BUILD_URL}"
+            }
+        }
+        // Only a main run wakes the Investigator; a branch run is someone's experiment.
+        failure {
+            script {
+                if (params.NOTIFY_INVESTIGATOR != false && params.PMM_QA_GIT_BRANCH == 'main') {
+                    def version = env.PMM_SERVER_LATEST ?: params.PMM_VERSION
+                    node(params.USE_ONDEMAND != false ? 'agent-amd64-ondemand' : 'agent-amd64') {
+                        try {
+                            writeFile file: 'investigator.json', text: new JsonBuilder([
+                                text: "PMM ${version} post-release tests failed: ${env.BUILD_URL}\n\n" +
+                                      "Find the root cause of each failed stage. For a test or setup bug, fix it, then re-run " +
+                                      "pmm3-post-release-testing with PMM_VERSION=${version}, PMM_QA_GIT_BRANCH set to your fix branch " +
+                                      "and NOTIFY_INVESTIGATOR=false until it is green, and only then open the fix PR. That PR joins " +
+                                      "the release PRs of PMM ${version}. For a product bug, file it in Jira with its cause.\n\n" +
+                                      "When you finish, post exactly this one line, nothing else, with " +
+                                      "\"\${CLAUDE_PLUGIN_ROOT}/scripts/slack-bot.sh\" post '#qa-automation' -\n" +
+                                      "  PMM ${version} post-release investigation finished: <N> test bug, <N> setup bug, " +
+                                      "<N> product bug, <N> unstable. PRs: <links or none>",
+                            ]).toString()
+                            withCredentials([
+                                string(credentialsId: 'INVESTIGATOR_ROUTINE_ID', variable: 'ROUTINE_ID'),
+                                string(credentialsId: 'INVESTIGATOR_ROUTINE_TOKEN', variable: 'ROUTINE_TOKEN')
+                            ]) {
+                                sh '''
+                                    set -euo pipefail
+                                    curl -fsS --connect-timeout 10 --max-time 60 -X POST \
+                                        "https://api.anthropic.com/v1/claude_code/routines/${ROUTINE_ID}/fire" \
+                                        -H "Authorization: Bearer ${ROUTINE_TOKEN}" \
+                                        -H "anthropic-version: 2023-06-01" \
+                                        -H "anthropic-beta: experimental-cc-routine-2026-04-01" \
+                                        -H "Content-Type: application/json" \
+                                        --data @investigator.json
+                                '''
+                            }
+                        } catch (ignored) {
+                            // A failed run that could not say so is still a failed run; never mask it.
+                            echo 'Could not notify the Investigator routine.'
+                        } finally {
+                            deleteDir()
+                        }
+                    }
+                }
             }
         }
     }
