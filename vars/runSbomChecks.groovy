@@ -14,6 +14,13 @@
 // SBOM_CHECK_MODE and SBOM_LICENSE_STRICT reach pytest through the environment.
 
 def call(Map args = [:]) {
+    // cyclonedx-cli is pinned to a release and checked against its SHA256 before
+    // it is installed, so a replaced release asset cannot run on the agent.
+    // Keep in sync with pxb/jenkins/pxb-docker-tests.groovy.
+    def CDX_VERSION      = 'v0.33.1'
+    def CDX_SHA256_X64   = 'bfc8b2538da86fe239bc53658bbb63c1c8c510a293c1e6891aa5bea5d3c58746'
+    def CDX_SHA256_ARM64 = 'b2e9fdf9665ef49868a2ec012171c6e785dcd69745bc5869e53e4f4bfb096a5f'
+
     def product = args.product
     if (!product) {
         error('runSbomChecks: product is required (pxb or ps)')
@@ -41,25 +48,29 @@ def call(Map args = [:]) {
             }
         }
         catchError(buildResult: 'FAILURE', stageResult: 'FAILURE') {
-            // rm first, and no "|| true": curl -f does not truncate on an HTTP
-            // error, so a failed download must not leave an older binary behind.
+            // rm first, and no "|| true": a failed download or checksum must
+            // not leave an older binary behind. The pinned release goes to a
+            // temp file and is installed only once its SHA256 matches.
             // --version proves it starts; the agent may lack ICU, hence the
             // invariant-globalization flag the python wrapper also sets.
-            sh '''
+            sh """
                 set -e
-                ARCH=$(uname -m)
-                if [ "$ARCH" = "aarch64" ]; then
-                    CDX_ASSET=cyclonedx-linux-arm64
-                else
-                    CDX_ASSET=cyclonedx-linux-x64
-                fi
+                ARCH=\$(uname -m)
+                case "\$ARCH" in
+                    aarch64) CDX_ASSET=cyclonedx-linux-arm64; CDX_SHA256=${CDX_SHA256_ARM64} ;;
+                    x86_64)  CDX_ASSET=cyclonedx-linux-x64;   CDX_SHA256=${CDX_SHA256_X64} ;;
+                    *) echo "Unsupported architecture for cyclonedx-cli: \$ARCH"; exit 1 ;;
+                esac
                 rm -rf sbom-tools
                 mkdir sbom-tools
-                curl -fsSL -o sbom-tools/cyclonedx \
-                    https://github.com/CycloneDX/cyclonedx-cli/releases/latest/download/${CDX_ASSET}
-                chmod +x sbom-tools/cyclonedx
+                CDX_TMP=\$(mktemp)
+                curl -fsSL -o "\$CDX_TMP" \
+                    https://github.com/CycloneDX/cyclonedx-cli/releases/download/${CDX_VERSION}/\${CDX_ASSET}
+                echo "\${CDX_SHA256}  \$CDX_TMP" | sha256sum -c -
+                install -m 0755 "\$CDX_TMP" sbom-tools/cyclonedx
+                rm -f "\$CDX_TMP"
                 DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1 sbom-tools/cyclonedx --version
-            '''
+            """
         }
     }
 
