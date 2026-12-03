@@ -547,13 +547,15 @@ void startNodeMetricsSampler(String kubeconfig, String samplesFile, Integer inte
 
 // The background loop of startNodeMetricsSampler. Each sample appends `kubectl top nodes` to the
 // samples file (<epoch> <node> <cpu cores> <cpu%> <memory> <memory%>, nothing without
-// metrics-server) and the Pending pods the scheduler cannot place to <samples>.unschedulable
-// (<epoch> <count> [<namespace>/<name> of the first]), then writes the start guard state to <samples>.busy
-// (<epoch> <clusterBusyAwk output>), which clusterBusyState reads.
+// metrics-server) and the Pending pods the scheduler cannot place for lack of CPU, memory or pod
+// slots to <samples>.unschedulable (<epoch> <count> [<namespace>/<name> of the first]); a pod that
+// can never be placed (affinity, PVC) does not count. Then it writes the start guard state to
+// <samples>.busy (<epoch> <clusterBusyAwk output>), which clusterBusyState reads.
 String nodeMetricsSampler() {
     return '''
 set -o pipefail
-unschedulable='[.items[] | select([.status.conditions[]? | select(.type == "PodScheduled" and .reason == "Unschedulable")] | length > 0)]
+unschedulable='[.items[] | select([.status.conditions[]? | select(.type == "PodScheduled" and .reason == "Unschedulable"
+    and (.message // "" | test("Insufficient (cpu|memory)|Too many pods")))] | length > 0)]
     | "\\(length)" + (if length > 0 then " \\(.[0].metadata.namespace)/\\(.[0].metadata.name)" else "" end)'
 while true; do
     now=$(date +%s)
@@ -574,27 +576,31 @@ done
 // - Busy needs two samples in a row: one can catch a short spike or a pod still being placed.
 // - Under load kubectl times out, so node samples that stopped coming count as busy, and
 //   Unschedulable pods count until a pod query shows none.
+// - Fewer nodes with samples than the most seen so far means a lost node (GKE preemptible nodes).
 // - The 40s slack covers two kubectl timeouts in one sample cycle.
 String clusterBusyAwk() {
     return '''
 NF == 6 && $4 ~ /%$/ && $6 ~ /%$/ {
-    if ($1 != ts) { prev_ts = ts; prev_cpu = cpu; prev_mem = mem; ts = $1; cpu = -1; mem = -1 }
+    if ($1 != ts) { prev_ts = ts; prev_cpu = cpu; prev_mem = mem; prev_nodes = nodes; ts = $1; cpu = -1; mem = -1; nodes = 0 }
+    if (++nodes > max_nodes) max_nodes = nodes
     c = $4 + 0
     m = $6 + 0
     if (c > cpu) cpu = c
     if (m > mem) mem = m
 }
 (NF == 2 || NF == 3) && $2 ~ /^[0-9]+$/ {
-    prev_pods_ts = pods_ts; prev_pods = pods; pods_ts = $1; pods = $2 + 0; pod = $3
+    prev_pods = pods; pods = $2 + 0; pod = $3
 }
 END {
     gap = 2 * interval + 40
-    if (pods > 0 && prev_pods > 0 && pods_ts - prev_pods_ts <= gap) {
+    if (pods > 0 && prev_pods > 0) {
         printf "unschedulable pods: %d (%s)\\n", pods, pod
     } else if (ts == "") {
         print "unknown"
     } else if (now - ts > gap) {
         printf "no node load sample for %ds\\n", now - ts
+    } else if (prev_ts != "" && nodes < max_nodes && prev_nodes < max_nodes) {
+        printf "nodes with load samples: %d of %d\\n", nodes, max_nodes
     } else if (prev_ts != "" && ts - prev_ts <= gap \\
         && (cpu >= cpu_limit || mem >= mem_limit) && (prev_cpu >= cpu_limit || prev_mem >= mem_limit)) {
         printf "busiest node CPU %d%%, memory %d%%\\n", cpu, mem

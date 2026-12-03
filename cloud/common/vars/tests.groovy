@@ -937,15 +937,6 @@ Boolean startGuardUnknownChanged(List tests, Map guard, Boolean unknown) {
     }
 }
 
-// True when the sampler wrote a state for the cluster before but has no recent one now.
-@com.cloudbees.groovy.cps.NonCPS
-Boolean startGuardSamplerStopped(List tests, Map guard, Boolean recent) {
-    synchronized (tests) {
-        guard.sampled = guard.sampled || recent
-        return guard.sampled && !recent
-    }
-}
-
 // Seconds until the next start next to running tests is allowed on the cluster, at least 0.
 @com.cloudbees.groovy.cps.NonCPS
 Integer rampUpLeftSeconds(List tests, Map guard) {
@@ -1221,8 +1212,9 @@ Integer testsPerCluster(Map testVariables) {
 // high_after_seconds without a break. The load goes into the Allure report and one log line.
 // With several tests per cluster the samples also drive the start guard (claimNextTestForSlot):
 // next to running tests, a slot does not start a test while the busiest node is at
-// admit_cpu_percent CPU or admit_memory_percent memory, or a pod is Unschedulable, in the last two
-// samples, nor within admit_after_start_seconds of the previous start on the cluster.
+// admit_cpu_percent CPU or admit_memory_percent memory, a pod is Unschedulable for lack of room, or
+// a node is lost, in the last two samples, nor within admit_after_start_seconds of the previous
+// start on the cluster.
 Map clusterLoadSettings(Map testVariables) {
     def cfg = testVariables.cluster_load
     if (cfg == false || (cfg instanceof Map && cfg.enabled == false)) {
@@ -1395,7 +1387,7 @@ Map startClusterLoad(Map testVariables, String clusterSuffix, String kubeconfig)
         settings: settings,
         samples : "cluster-load-${clusterSuffix}.samples",
         guard   : [admitAfterStart: settings.admitAfterStart, lastStart: 0L, waitingSince: null,
-                   waits: 0, waitedMillis: 0L, note: null, unknown: false, sampled: false]
+                   waits: 0, waitedMillis: 0L, note: null, unknown: false]
     ]
     try {
         load.tools.startNodeMetricsSampler(kubeconfig, "${env.WORKSPACE}/${load.samples}", settings.interval,
@@ -1410,14 +1402,13 @@ Map startClusterLoad(Map testVariables, String clusterSuffix, String kubeconfig)
 }
 
 // Why a slot must not start a test next to the running ones, or null when the cluster has room.
-// Without node samples (no metrics-server) the guard checks only Unschedulable pods. A sampler that
-// stopped writing its state keeps the cluster busy.
+// Without node samples (no metrics-server) the guard checks only Unschedulable pods. Without a
+// recent state from the sampler (it stopped or never wrote one) the cluster is busy.
 String clusterBusyReason(Map testVariables, Map load, String clusterName) {
     def state = load.tools.clusterBusyState("${env.WORKSPACE}/${load.samples}", load.settings.interval)
-    if (startGuardSamplerStopped(testVariables.tests, load.guard, state != null)) {
+    if (state == null) {
         return 'no recent state from the load sampler'
     }
-    state = state ?: 'unknown'
     def unknown = state == 'unknown'
     // An Unschedulable reason says nothing about the node samples: keep the last known/unknown.
     if (!state.startsWith('unschedulable') && startGuardUnknownChanged(testVariables.tests, load.guard, unknown)) {
