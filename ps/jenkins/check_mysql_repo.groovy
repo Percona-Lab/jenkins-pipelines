@@ -130,7 +130,7 @@ pipeline {
         string(
             name: 'BUG_MAP_JOB',
             defaultValue: 'check-oracle-cpu',
-            description: 'Jenkins job that archives cpu-bug-cve.json. Blank skips the CVE column.'
+            description: 'Jenkins job that archives cpu-bug-cve.json. Blank leaves the CVE and CVSS columns empty.'
         )
     }
     triggers {
@@ -367,7 +367,7 @@ pipeline {
                     // cpu-bug-cve.json is the bug-id to CVE map archived by the
                     // Oracle monitor. An anonymous GET of the artifact URL is
                     // 403. That job allows every job to copy its artifacts.
-                    // Blank BUG_MAP_JOB leaves the CVE column out.
+                    // Blank BUG_MAP_JOB leaves the CVE and CVSS columns empty.
                     // null means this build started before the parameter
                     // existed, so use the default job.
                     // Reuse the map copied in Check MySQL Repos. A second
@@ -717,6 +717,18 @@ CSV Reports: ${artifactUrl}"""
                             throw err
                         }
                         echo "WARNING: did not start ${AI_JOB}: ${err}"
+                    }
+                    try {
+                        build job: SHEET_JOB, wait: false, propagate: false, quietPeriod: 60, parameters: [
+                            string(name: 'SOURCE_JOB', value: env.JOB_NAME),
+                            string(name: 'SOURCE_BUILD', value: env.BUILD_NUMBER),
+                            string(name: 'CSV_FILTER', value: 'csv_output/*_no_ai.csv'),
+                        ]
+                    } catch (Exception err) {
+                        if (err instanceof InterruptedException) {
+                            throw err
+                        }
+                        echo "WARNING: did not start ${SHEET_JOB}: ${err}"
                     }
                 }
                 if (result == 'SUCCESS' && refresh) {
