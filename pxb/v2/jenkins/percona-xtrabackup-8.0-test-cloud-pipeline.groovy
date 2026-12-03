@@ -1,9 +1,17 @@
+if (!(params.ARCH in ['x86_64', 'aarch64'])) {
+    error("Unsupported ARCH '${params.ARCH}'; expected x86_64 or aarch64")
+}
+
 pipeline {
     parameters {
         choice(
             choices: 'centos:8\noraclelinux:9\nubuntu:focal\nubuntu:jammy\nubuntu:noble\ndebian:bullseye\ndebian:bookworm\nasan',
             description: 'OS version for compilation',
             name: 'DOCKER_OS')
+        choice(
+            choices: 'x86_64\naarch64',
+            description: 'CPU architecture; selects the pxc-build image variant. LABEL must match (e.g. docker-32gb-aarch64 for aarch64).',
+            name: 'ARCH')
         choice(
             choices: 'RelWithDebInfo\nDebug',
             description: 'Type of build to produce',
@@ -45,8 +53,8 @@ pipeline {
             defaultValue: false,
             description: 'Run kmip tests')
         choice(
-            choices: 'docker-32gb\ndocker',
-            description: 'Run build on specified instance type',
+            choices: 'docker-32gb\ndocker\ndocker-32gb-aarch64\ndocker-aarch64',
+            description: 'Run build on specified instance type. Must match the selected ARCH (e.g. aarch64 image needs docker-32gb-aarch64 or docker-aarch64).',
             name: 'LABEL')
     }
     agent {
@@ -64,6 +72,13 @@ pipeline {
             steps {
                 timeout(time: 240, unit: 'MINUTES')  {
                     script {
+                        boolean archIsAarch64 = params.ARCH == 'aarch64'
+                        boolean labelIsAarch64 = params.LABEL.contains('aarch64')
+
+                        if (archIsAarch64 != labelIsAarch64) {
+                            error("ARCH=${params.ARCH} does not match LABEL=${params.LABEL}, pick the matching worker label")
+                        }
+
                         currentBuild.displayName = "${BUILD_NUMBER} ${CMAKE_BUILD_TYPE}/${DOCKER_OS}"
                     }
                     sh 'echo Prepare: \$(date -u "+%s")'
@@ -88,22 +103,22 @@ pipeline {
 
                             for tarball in $(echo $COMPILE_BUILD_TAG_VAR); do
                                 if [[ $CMAKE_BUILD_TYPE == "Debug" ]] && [[ ${DOCKER_OS} != "asan" ]]; then
-                                    TARBALL=$(aws s3 ls pxb-build-cache/$tarball/ | grep x86_64-${DOCKER_OS//:/-}-debug | awk {'print $4'})
+                                    TARBALL=$(aws s3 ls pxb-build-cache/$tarball/ | grep ${ARCH}-${DOCKER_OS//:/-}-debug | awk {'print $4'})
                                     if [[ ! -z $TARBALL ]]; then
                                         break
                                     fi
                                 elif [[ $CMAKE_BUILD_TYPE == "RelWithDebInfo" ]] && [[ ${DOCKER_OS} != "asan" ]]; then
-                                    TARBALL+=$(aws s3 ls pxb-build-cache/$tarball/ | grep x86_64-${DOCKER_OS//:/-}.tar.gz | awk {'print $4'})
+                                    TARBALL+=$(aws s3 ls pxb-build-cache/$tarball/ | grep ${ARCH}-${DOCKER_OS//:/-}.tar.gz | awk {'print $4'})
                                     if [[ ! -z $TARBALL ]]; then
                                         break
                                     fi
                                 elif [[ $CMAKE_BUILD_TYPE == "Debug" ]] && [[ ${DOCKER_OS} == "asan" ]]; then
-                                    TARBALL+=$(aws s3 ls pxb-build-cache/$tarball/ | grep x86_64-${DOCKER_OS//:/-}-asan-debug | awk {'print $4'})
+                                    TARBALL+=$(aws s3 ls pxb-build-cache/$tarball/ | grep ${ARCH}-${DOCKER_OS//:/-}-asan-debug | awk {'print $4'})
                                     if [[ ! -z $TARBALL ]]; then
                                         break
                                     fi
                                 elif [[ $CMAKE_BUILD_TYPE == "RelWithDebInfo" ]] && [[ ${DOCKER_OS} == "asan" ]]; then
-                                    TARBALL+=$(aws s3 ls pxb-build-cache/$tarball/ | grep x86_64-${DOCKER_OS//:/-}-asan | awk {'print $4'})
+                                    TARBALL+=$(aws s3 ls pxb-build-cache/$tarball/ | grep ${ARCH}-${DOCKER_OS//:/-}-asan | awk {'print $4'})
                                     if [[ ! -z $TARBALL ]]; then
                                         break
                                     fi
@@ -124,7 +139,7 @@ pipeline {
                                     docker rm --force azurite || :
                                 fi
                                 ulimit -a
-                                ./docker/run-test ${DOCKER_OS}
+                                ./docker/run-test ${DOCKER_OS} ${ARCH}
                             "
                             echo Archive test: \$(date -u "+%s")
                             gzip sources/results/* || true
@@ -149,11 +164,14 @@ pipeline {
                     sh '''
                         aws s3 cp --no-progress s3://pxb-build-cache/${BUILD_TAG}/xbtr.output.gz ./ || true
                         aws s3 cp --no-progress s3://pxb-build-cache/${BUILD_TAG}/junit.xml.gz ./ || true
-                        aws s3 cp --no-progress s3://pxb-build-cache/${BUILD_TAG}/test_results.subunit.gz ./ || true
+                        # Older run.sh versions write test_results.subunit, current ones write junit.xml
+                        if aws s3 ls s3://pxb-build-cache/${BUILD_TAG}/test_results.subunit.gz > /dev/null; then
+                            aws s3 cp --no-progress s3://pxb-build-cache/${BUILD_TAG}/test_results.subunit.gz ./
+                            gunzip < test_results.subunit.gz > test_results.subunit
+                        fi
                         aws s3 cp --no-progress s3://pxb-build-cache/${BUILD_TAG}/results.tar.gz ./ || true
                         gunzip < xbtr.output.gz > xbtr.output || true
                         gunzip < junit.xml.gz > junit.xml || true
-                        gunzip < test_results.subunit.gz > test_results.subunit || true
                     '''
                 }
                 archiveArtifacts allowEmptyArchive: true, followSymlinks: false, onlyIfSuccessful: true, artifacts: 'xbtr.output,junit.xml,test_results.subunit,results.tar.gz'

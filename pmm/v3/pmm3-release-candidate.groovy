@@ -119,7 +119,7 @@ void deleteBranch(String SUBMODULE, String BRANCH) {
     }
 }
 
-String DEFAULT_BRANCH = 'v3'
+String DEFAULT_BRANCH = 'main'
 
 pipeline {
     agent {
@@ -143,6 +143,7 @@ pipeline {
         )
     }
     options {
+        buildDiscarder(logRotator(numToKeepStr: '30'))
         skipStagesAfterUnstable()
     }
     stages {
@@ -152,8 +153,7 @@ pipeline {
             }
             steps {
                 script {
-                    // percona/pmm no longer has a v3 branch
-                    env.TARGET_BRANCH = (params.SUBMODULES_GIT_BRANCH == DEFAULT_BRANCH) ? 'main' : params.SUBMODULES_GIT_BRANCH
+                    env.TARGET_BRANCH = params.SUBMODULES_GIT_BRANCH
 
                     git branch: env.TARGET_BRANCH, credentialsId: 'GitHub SSH Key', poll: false, url: 'git@github.com:percona/pmm'
 
@@ -415,7 +415,7 @@ CVE Scan Reports: ${env.SCAN_REPORT_URL}
                       """
         }
         failure {
-            slackSend botUser: true, channel: env.NOTIFICATION_CHANNEL, color: '#FF0000', message: "[${JOB_NAME}]: PMM ${VERSION} RC build failed :fire: \nBuild URL: ${BUILD_URL}"
+            slackSend botUser: true, channel: env.NOTIFICATION_CHANNEL, color: '#FF0000', message: "[${JOB_NAME}]: PMM ${env.VERSION ?: 'unknown'} RC build failed :fire: \nBuild URL: ${BUILD_URL}"
         }
     }
 }

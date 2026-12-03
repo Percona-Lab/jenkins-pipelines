@@ -264,7 +264,7 @@ timestamps {
                 }
                 latestDevVersion = sh(
                     returnStdout: true,
-                    script: 'curl -fsSL https://raw.githubusercontent.com/Percona-Lab/pmm-submodules/v3/VERSION'
+                    script: 'curl -fsSL https://raw.githubusercontent.com/Percona-Lab/pmm-submodules/main/VERSION'
                 ).trim()
                 helmChartBranch = resolveHelmChartBranch(params.HELM_CHART_BRANCH, isRc ? version : latestDevVersion)
             } finally {
@@ -319,7 +319,7 @@ timestamps {
     }
 
     // The runner asserts the upgraded server reports PMM_SERVER_LATEST. An RC image
-    // carries its release version, while v3/VERSION has already moved to the next one.
+    // carries its release version, while pmm-submodules main/VERSION has already moved to the next one.
     amiUpgradeBranches(branches, serverImage, isRc ? version : latestDevVersion)
 
     branches['nightly / gssapi'] = suite('nightly / gssapi', 'pmm3-ui-tests-nightly-gssapi', [
