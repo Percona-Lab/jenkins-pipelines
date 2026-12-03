@@ -15,6 +15,7 @@ def SlackChannels = ['#mysql', '#eol-dev']
 // check-oracle-cpu is minute 0 and starts this job only when the bug
 // map changed. This cron is the scan for a new tag with no new advisory.
 def AI_JOB = 'check-mysql-repo-ai'
+def SHEET_JOB = 'check-mysql-repo-sheet'
 def SLACK_THREADS = 'slack-threads.json'
 
 String tagNameOf(String url) {
@@ -52,7 +53,7 @@ pipeline {
         string(
             name: 'BUG_MAP_JOB',
             defaultValue: 'check-oracle-cpu',
-            description: 'Jenkins job that archives cpu-bug-cve.json. Blank skips the CVE column.'
+            description: 'Jenkins job that archives cpu-bug-cve.json. Blank leaves the CVE and CVSS columns empty.'
         )
         string(
             name: 'LIMIT',
@@ -223,7 +224,7 @@ pipeline {
                     // cpu-bug-cve.json is the bug-id to CVE map archived by the
                     // Oracle monitor. An anonymous GET of the artifact URL is
                     // 403. That job allows every job to copy its artifacts.
-                    // Blank BUG_MAP_JOB leaves the CVE column out.
+                    // Blank BUG_MAP_JOB leaves the CVE and CVSS columns empty.
                     // null means this build started before the parameter
                     // existed, so use the default job.
                     def bugMapJob = params.BUG_MAP_JOB
@@ -467,6 +468,18 @@ CSV Reports: ${artifactUrl}"""
                             throw err
                         }
                         echo "WARNING: did not start ${AI_JOB}: ${err}"
+                    }
+                    try {
+                        build job: SHEET_JOB, wait: false, propagate: false, quietPeriod: 60, parameters: [
+                            string(name: 'SOURCE_JOB', value: env.JOB_NAME),
+                            string(name: 'SOURCE_BUILD', value: env.BUILD_NUMBER),
+                            string(name: 'CSV_FILTER', value: 'csv_output/*_no_ai.csv'),
+                        ]
+                    } catch (Exception err) {
+                        if (err instanceof InterruptedException) {
+                            throw err
+                        }
+                        echo "WARNING: did not start ${SHEET_JOB}: ${err}"
                     }
                 }
             }
