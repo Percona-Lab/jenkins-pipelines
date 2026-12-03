@@ -205,7 +205,6 @@ def nightlyGha(String name, String serverImage, String amiId, Map cfg = [:]) {
         ADMIN_PASSWORD    : 'PMM3testuser!',
         OPENSHIFT_VERSION : 'latest',
         K8S_VERSION       : '1.34',
-        PTS_CONFIDENCE    : '100',
     ]
     def jobParams = (defaults + cfg).collect { k, v -> string(name: k, value: v.toString()) }
     jobParams << booleanParam(name: 'USE_ONDEMAND', value: params.USE_ONDEMAND)

@@ -159,10 +159,6 @@ pipeline {
             choices: ['1.34', '1.33', '1.32', '1.31', '1.30'],
             description: 'HA setup Kubernetes cluster version',
             name: 'K8S_VERSION')
-        string(
-            defaultValue: '100',
-            description: 'Launchable subset confidence % for selecting tests to run.',
-            name: 'PTS_CONFIDENCE')
     }
     options {
         skipDefaultCheckout()
@@ -255,7 +251,6 @@ pipeline {
                           --arg image "$DOCKER_VERSION" \
                           --arg branch "$PMM_QA_GIT_BRANCH" \
                           --arg pwd "$ADMIN_PASSWORD" \
-                          --arg confidence "${PTS_CONFIDENCE}%" \
                           --arg installation_type "$SERVER_TYPE" \
                           '{
                              ref: $ref,
@@ -265,7 +260,6 @@ pipeline {
                                pmm_server_image: $image,
                                pmm_qa_branch: $branch,
                                admin_password: $pwd,
-                               launchable_confidence: $confidence,
                                installation_type: $installation_type
                              }
                            }')
