@@ -6,6 +6,8 @@ library changelog: false, identifier: 'lib@master', retriever: modernSCM([
 // Separate from the tag job so a no-AI CSV is archived before any model
 // call. Re-run this job to redo the AI column without moving S3 state.
 
+def SHEET_JOB = 'check-mysql-repo-sheet'
+
 def GitHubURL = 'https://github.com'
 
 pipeline {
@@ -255,6 +257,23 @@ ${links.join('\n')}"""
     post {
         always {
             archiveArtifacts artifacts: 'csv_ai/*.csv', allowEmptyArchive: true
+            script {
+                def result = currentBuild.currentResult ?: 'SUCCESS'
+                if (result == 'SUCCESS') {
+                    try {
+                        build job: SHEET_JOB, wait: false, propagate: false, quietPeriod: 60, parameters: [
+                            string(name: 'SOURCE_JOB', value: env.JOB_NAME),
+                            string(name: 'SOURCE_BUILD', value: env.BUILD_NUMBER),
+                            string(name: 'CSV_FILTER', value: 'csv_ai/*_ai.csv'),
+                        ]
+                    } catch (Exception err) {
+                        if (err instanceof InterruptedException) {
+                            throw err
+                        }
+                        echo "WARNING: did not start ${SHEET_JOB}: ${err}"
+                    }
+                }
+            }
             sh '''
                 sudo rm -rf ./* || true
             '''
