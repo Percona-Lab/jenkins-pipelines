@@ -494,6 +494,7 @@ properties([
             description: 'PS version percona-mysql-shell is built for (the "for MySQL" part of mysqlsh --version), e.g. 8.4.13-13. Empty means the PS version under test.',
             name: 'pshell_built_for',
             trim: true
+        ),
         choice(
             choices: ['warn', 'enforce', 'off'],
             description: 'PS SBOM verification (install runs of ps_80, ps_84, ps_97 and ps_innovation). warn: validate the SBOM files when the package ships them, skip when it does not. enforce: require them. off: skip entirely.',

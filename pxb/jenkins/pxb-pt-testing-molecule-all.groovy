@@ -43,7 +43,7 @@ pipeline {
             ],
             description: 'test upstream packages',
             name: 'upstream'
-        ),
+        )
         choice(
             choices: [
                 'warn',
@@ -52,7 +52,7 @@ pipeline {
             ],
             description: 'PXB SBOM verification, passed through to pxb-package-testing-molecule',
             name: 'SBOM_CHECK_MODE'
-        ),
+        )
         choice(
             choices: [
                 'warn',
@@ -61,7 +61,7 @@ pipeline {
             ],
             description: 'SBOM vulnerability scanning, passed through to pxb-package-testing-molecule',
             name: 'SBOM_VULN_MODE'
-        ),
+        )
         booleanParam(
             defaultValue: true,
             description: 'Run trivy and cyclonedx-cli on the target, passed through to pxb-package-testing-molecule',
