@@ -357,6 +357,18 @@ timestamps {
         string(name: 'HELM_CHART_BRANCH', value: helmChartBranch),
     ])
 
+    // The newest released PMM HA, installed from the published chart, upgraded to the
+    // image under test and the charts of helmChartBranch. The ha lane already runs
+    // @pmm-ha on a fresh install, so HA_TAGS is empty here.
+    branches['ha upgrade'] = suite('ha upgrade', 'pmm3-ha-upgrade-tests', [
+        string(name: 'PMM_QA_GIT_BRANCH', value: params.PMM_QA_GIT_BRANCH),
+        string(name: 'DOCKER_VERSION',    value: serverImage),
+        string(name: 'HELM_CHART_BRANCH', value: helmChartBranch),
+        string(name: 'HA_TAGS',           value: ''),
+        booleanParam(name: 'RUN_UPGRADE',  value: true),
+        booleanParam(name: 'USE_ONDEMAND', value: params.USE_ONDEMAND),
+    ])
+
     if (params.RUN_GH_NIGHTLY_SUITE) {
         branches['github nightly-test-suite'] = {
             stage('github nightly-test-suite') {
