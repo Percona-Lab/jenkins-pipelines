@@ -3,6 +3,11 @@ library changelog: false, identifier: 'lib@master', retriever: modernSCM([
     remote: 'https://github.com/Percona-Lab/jenkins-pipelines.git'
 ]) _
 
+library changelog: false, identifier: 'v3lib@master', retriever: modernSCM(
+  scm: [$class: 'GitSCMSource', remote: 'https://github.com/Percona-Lab/jenkins-pipelines.git'],
+  libraryPath: 'pmm/v3/'
+)
+
 def pmm_submodules() {
     return [
         "pmm",
@@ -413,6 +418,12 @@ Tarball AMD64 (GSSAPI) OL8: ${env.TARBALL_AMD64_DYNAMIC_OL8_URL}
 Tarball AMD64 (GSSAPI) OL9: ${env.TARBALL_AMD64_DYNAMIC_OL9_URL}
 CVE Scan Reports: ${env.SCAN_REPORT_URL}
                       """
+            script {
+                // Only an RC of the real release line opens its staging Version Service PR.
+                if (params.SUBMODULES_GIT_BRANCH == DEFAULT_BRANCH) {
+                    fireReleaseRoutine('rc-built', env.VERSION)
+                }
+            }
         }
         failure {
             slackSend botUser: true, channel: env.NOTIFICATION_CHANNEL, color: '#FF0000', message: "[${JOB_NAME}]: PMM ${env.VERSION ?: 'unknown'} RC build failed :fire: \nBuild URL: ${BUILD_URL}"

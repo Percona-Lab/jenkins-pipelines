@@ -27,7 +27,9 @@ library changelog: false, identifier: 'v3lib@master', retriever: modernSCM(
 //                        pmm3-ha-upgrade-tests builds on CLUSTER_TYPE: the released pmm-ha
 //                        chart installed, and the previous release's chart upgraded to it
 //
-// Ends with a one-line result in #qa-automation.
+// Ends with a one-line result in #qa-automation. On a main run it also fires the release Routine
+// twice: post-release-ready when Published release passes (the release PRs open), and
+// post-release-passed when everything passes (the Jira close-out).
 
 String fetch(String url) {
     try {
@@ -430,6 +432,14 @@ ENDSSH
                         always {
                             deleteDir()
                         }
+                        // The checks that need no merge passed: the release PRs can open now.
+                        success {
+                            script {
+                                if (params.PMM_QA_GIT_BRANCH == 'main') {
+                                    fireReleaseRoutine('post-release-ready', env.PMM_SERVER_LATEST)
+                                }
+                            }
+                        }
                     }
                 }
                 stage('Docker upgrade') {
@@ -652,6 +662,15 @@ ENDSSH
                 def result = currentBuild.currentResult
                 slackSend botUser: true, channel: '#qa-automation', color: result == 'SUCCESS' ? '#00FF00' : '#FF0000',
                           message: "PMM ${env.PMM_SERVER_LATEST ?: params.PMM_VERSION} post-release tests: ${result}. ${env.BUILD_URL}"
+            }
+        }
+        success {
+            script {
+                if (params.PMM_QA_GIT_BRANCH == 'main') {
+                    node(params.USE_ONDEMAND != false ? 'agent-amd64-ondemand' : 'agent-amd64') {
+                        fireReleaseRoutine('post-release-passed', env.PMM_SERVER_LATEST)
+                    }
+                }
             }
         }
     }
