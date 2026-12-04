@@ -681,23 +681,36 @@ def ensure_metallb_range(cfg):
 def resolve_rke2_version(cfg):
     version = cfg["rke2_version"]
     if not version or version == "latest":
-        latest = cfg["rke2_version"] == "latest" or cfg["rke2_channel"] == "latest"
+        channel = cfg["rke2_channel"]
+        latest = version == "latest" or channel in ("latest", "stable", "")
         url = (
             "https://api.github.com/repos/rancher/rke2/releases/latest"
-            if latest else "https://update.rke2.io/v1-release/channels"
+            if latest else "https://api.github.com/repos/rancher/rke2/releases?per_page=100"
         )
         response = json.loads(run_command(
             cfg, "Resolve RKE2 channel", [
                 "curl", "--fail", "--silent", "--show-error", "--location",
                 "--retry", "3", "--retry-all-errors",
                 "--connect-timeout", "15", "--max-time", "60",
+                "-H", "Accept: application/vnd.github+json",
                 url,
             ],
         ).stdout)
-        version = response["tag_name"] if latest else next(
-            (channel["latest"] for channel in response["data"]
-             if channel["id"] == cfg["rke2_channel"]), None,
-        )
+        if latest:
+            version = response.get("tag_name")
+        elif channel == "testing":
+            version = next(
+                (r["tag_name"] for r in response
+                 if r.get("prerelease") and "+rke2" in r.get("tag_name", "")), None,
+            )
+        else:
+            prefix = f"{channel}." if channel.startswith("v") else f"v{channel}."
+            version = next(
+                (r["tag_name"] for r in response
+                 if not r.get("prerelease")
+                 and r.get("tag_name", "").startswith(prefix)
+                 and "+rke2" in r.get("tag_name", "")), None,
+            )
     if not re.fullmatch(r"v\d+\.\d+\.\d+(?:-[\w.-]+)?\+rke2r\d+", version or ""):
         raise ValueError(f"Invalid RKE2 version for channel {cfg['rke2_channel']}: {version}")
     cfg["rke2_version"] = version
