@@ -74,8 +74,9 @@ pipeline {
                     script {
                         ReposPathMap.each { repoName, repoUrl ->
                             popArtifactFile("${repoName}.last", S3_PATH)
-                            sh """
+                            sh """#!/bin/bash
                                 set -o errexit
+                                set -o pipefail
                                 set -o xtrace
                                 rm -f ${repoName}.seeded
 
@@ -95,14 +96,23 @@ pipeline {
                                     # 'Send Notifications' does not silently advance S3 state and
                                     # cause new tags to be lost without an alert.
                                 else
-                                    # First run - just save current state
-                                    git ls-remote --tags --refs ${repoUrl} | awk -F'/' '{print \$3}' | sort > ${repoName}.last
+                                    # Same .current file as a later scan. Persist
+                                    # State promotes it only after this build
+                                    # succeeds. The redirect creates the target
+                                    # before ls-remote runs, so a failed or empty
+                                    # scan must not become .last.
+                                    git ls-remote --tags --refs ${repoUrl} | awk -F'/' '{print \$3}' | sort > ${repoName}.current
+                                    if [ ! -s ${repoName}.current ]; then
+                                        echo "ERROR: git ls-remote returned no tags for ${repoUrl}"
+                                        rm -f ${repoName}.current
+                                        exit 1
+                                    fi
                                     touch ${repoName}.newtags
                                     touch ${repoName}.seeded
                                 fi
                             """
                             if (params.FORCE_LATEST_84) {
-                                sh """
+                                sh """#!/bin/bash
                                     set -o errexit
                                     set -o pipefail
                                     latest=\$(git ls-remote --tags --refs ${repoUrl} | awk -F'/' '{print \$3}' | grep '^mysql-8\\.4\\.' | sort -V | tail -1)
@@ -203,7 +213,9 @@ pipeline {
 
                         // Get latest two tags for this version series
                         def tagsOutput = sh(
-                            script: """
+                            script: """#!/bin/bash
+                                set -o errexit
+                                set -o pipefail
                                 git -C mysql-server-repo tag -l '${versionPattern}.*' | sort -V | tail -2
                             """,
                             returnStdout: true
