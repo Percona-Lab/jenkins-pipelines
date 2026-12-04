@@ -3,6 +3,7 @@
 #  possible vars:
 #      GIT_REPO
 #      BRANCH
+#      GITHUB_TOKEN (optional, for a private GIT_REPO)
 
 set -o errexit
 set -o xtrace
@@ -14,7 +15,16 @@ if [ ! -d "${ROOT_DIR}" ]; then
     if [ -n "${BRANCH}" ]; then
         BRANCH_CMD="-b ${BRANCH}"
     fi
-    git clone --depth=1 ${BRANCH_CMD} "${GIT_REPO:-https://github.com/percona/percona-xtrabackup}" "${ROOT_DIR}"
+    GIT_AUTH=()
+    # GITHUB_TOKEN is set for a private repository. It is sent in a request
+    # header, to GitHub only, so that it is not stored in the checkout.
+    # xtrace is off while the token is in use, so that it is not printed.
+    set +o xtrace
+    if [ -n "${GITHUB_TOKEN}" ]; then
+        GIT_AUTH=(-c "http.https://github.com/.extraHeader=Authorization: Basic $(printf 'x-access-token:%s' "${GITHUB_TOKEN}" | base64 -w0)")
+    fi
+    git "${GIT_AUTH[@]}" clone --depth=1 ${BRANCH_CMD} "${GIT_REPO:-https://github.com/percona/percona-xtrabackup}" "${ROOT_DIR}"
+    set -o xtrace
 fi
 
 pushd $ROOT_DIR

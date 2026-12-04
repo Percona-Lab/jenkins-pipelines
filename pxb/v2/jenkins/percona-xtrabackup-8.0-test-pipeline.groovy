@@ -152,7 +152,12 @@ pipeline {
                                 tar -zcvf results.tar.gz sources/results/results/
                                 mv results.tar.gz sources/results/
                             fi
-                            until aws s3 sync --no-progress --acl public-read --exclude 'binary.tar.gz' ./sources/results/ s3://pxb-build-cache/${BUILD_TAG}/; do
+                            # The results are published only when the tested build is
+                            S3_ACL=""
+                            if [[ $(curl -q -s -o /dev/null -I -w '%{http_code}' "https://pxb-build-cache.s3.amazonaws.com/$PATH_TO_TARBALL/$TARBALL") == 200 ]]; then
+                                S3_ACL="--acl public-read"
+                            fi
+                            until aws s3 sync --no-progress ${S3_ACL} --exclude 'binary.tar.gz' ./sources/results/ s3://pxb-build-cache/${BUILD_TAG}/; do
                                 sleep 5
                             done
                         '''
