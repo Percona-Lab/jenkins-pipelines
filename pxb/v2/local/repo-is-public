@@ -1,0 +1,8 @@
+#!/bin/bash
+
+#  usage: repo-is-public <git url>
+#  Succeeds when the repository can be read over HTTP(S) without
+#  credentials. curl is used so that no git or curl configuration of the
+#  worker can add credentials to the request.
+
+[[ $(curl -q -s -o /dev/null -w '%{http_code}' "${1%.git}.git/info/refs?service=git-upload-pack") == 200 ]]

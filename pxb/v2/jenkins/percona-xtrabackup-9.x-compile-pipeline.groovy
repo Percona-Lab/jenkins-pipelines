@@ -70,11 +70,27 @@ pipeline {
                     }
                     sh 'echo Prepare: \$(date -u "+%s")'
                     echo 'Checking Percona XtraBackup branch version'
+                    script {
+                        def downloadVersion = '''#!/bin/bash
+                            RAW_VERSION_LINK=$(echo ${GIT_REPO%.git} | sed -e "s:github.com:raw.githubusercontent.com:g")
+                            XB_VERSION_LINK="${RAW_VERSION_LINK}/${BRANCH}/XB_VERSION"
+                            AUTH=()
+                            # The token is sent to GitHub only
+                            if [[ -n "${GITHUB_TOKEN}" && "${XB_VERSION_LINK}" == https://raw.githubusercontent.com/* ]]; then
+                                AUTH=(-H "Authorization: token ${GITHUB_TOKEN}")
+                            fi
+                            curl -fsS "${AUTH[@]}" "${XB_VERSION_LINK}" --output "${WORKSPACE}/XB_VERSION-${BUILD_NUMBER}"
+                        '''
+                        // A private repository cannot be read anonymously: retry with a token
+                        if (sh(returnStatus: true, script: downloadVersion) != 0) {
+                            withCredentials([string(credentialsId: 'JNKPercona', variable: 'GITHUB_TOKEN')]) {
+                                sh downloadVersion
+                            }
+                        }
+                    }
                     sh '''#!/bin/bash
                         MY_BRANCH_BASE_MAJOR=9
                         MY_BRANCH_BASE_MINOR=0
-                        RAW_VERSION_LINK=$(echo ${GIT_REPO%.git} | sed -e "s:github.com:raw.githubusercontent.com:g")
-                        curl ${RAW_VERSION_LINK}/${BRANCH}/XB_VERSION --output ${WORKSPACE}/XB_VERSION-${BUILD_NUMBER}
                         source ${WORKSPACE}/XB_VERSION-${BUILD_NUMBER}
                         if [[ ${XB_VERSION_MAJOR} -lt ${MY_BRANCH_BASE_MAJOR} ]]; then
                             echo "Are you trying to build wrong branch?"
@@ -85,8 +101,8 @@ pipeline {
                         rm -f ${WORKSPACE}/XB_VERSION-${BUILD_NUMBER}
                     '''
                     checkout scm
-                    withCredentials([[$class: 'AmazonWebServicesCredentialsBinding', accessKeyVariable: 'AWS_ACCESS_KEY_ID', credentialsId: '24e68886-c552-4033-8503-ed85bbaa31f3', secretKeyVariable: 'AWS_SECRET_ACCESS_KEY']]) {
-                        sh '''#!/bin/bash
+                    script {
+                        def checkoutSources = '''#!/bin/bash
                             # sudo is needed for better node recovery after compilation failure
                             # if building failed on compilation stage directory will have files owned by docker user
                             sudo git reset --hard
@@ -94,6 +110,22 @@ pipeline {
                             cd pxb/v2
                             sudo rm -rf sources
                             ./local/checkout
+                        '''
+                        // A private repository cannot be cloned anonymously: use a token
+                        if (sh(returnStatus: true, script: './pxb/v2/local/repo-is-public "${GIT_REPO}"') == 0) {
+                            sh checkoutSources
+                        } else {
+                            withCredentials([string(credentialsId: 'JNKPercona', variable: 'GITHUB_TOKEN')]) {
+                                sh checkoutSources
+                            }
+                        }
+                    }
+                    withCredentials([[$class: 'AmazonWebServicesCredentialsBinding', accessKeyVariable: 'AWS_ACCESS_KEY_ID', credentialsId: '24e68886-c552-4033-8503-ed85bbaa31f3', secretKeyVariable: 'AWS_SECRET_ACCESS_KEY']]) {
+                        sh '''#!/bin/bash
+                            cd pxb/v2
+                            # The results of a private repository are not published
+                            S3_ACL="--acl public-read"
+                            ./local/repo-is-public "${GIT_REPO}" || S3_ACL=""
 
                             aws ecr-public get-login-password --region us-east-1 | docker login -u AWS --password-stdin public.ecr.aws/e7j3v3n0
                             echo Build: \$(date -u "+%s")
@@ -112,13 +144,13 @@ pipeline {
                             gzip build.log
 
                             if [[ -f build.log.gz ]]; then
-                                until aws s3 cp --no-progress --acl public-read build.log.gz s3://pxb-build-cache/${BUILD_TAG}/build.log.gz; do
+                                until aws s3 cp --no-progress ${S3_ACL} build.log.gz s3://pxb-build-cache/${BUILD_TAG}/build.log.gz; do
                                     sleep 5
                                 done
                             fi
 
                             if [[ -f \$(ls sources/results/*.tar.gz | head -1) ]]; then
-                                until aws s3 cp --no-progress --acl public-read sources/results/*.tar.gz s3://pxb-build-cache/${BUILD_TAG}/; do
+                                until aws s3 cp --no-progress ${S3_ACL} sources/results/*.tar.gz s3://pxb-build-cache/${BUILD_TAG}/; do
                                     sleep 5
                                 done
                             else
