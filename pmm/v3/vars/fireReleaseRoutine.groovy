@@ -1,6 +1,6 @@
 import groovy.json.JsonBuilder
 
-// Fires the release Routine (pmm-ai plugins/pmm-release/agents/release-agent.md) with one stage
+// Fires the release Routine (pmm-ai plugins/pmm-release/skills/release-orchestrator) with one stage
 // of the release. Runs inside a node. A job that did its work but could not say so still did its
 // work, so a failed fire (missing credentials included) only logs.
 void call(String stage, String version) {
