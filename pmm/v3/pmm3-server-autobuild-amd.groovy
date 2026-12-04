@@ -117,18 +117,6 @@ pipeline {
                     env.IMAGE = sh(returnStdout: true, script: "cat DOCKER_TAG").trim()
                     env.TIMESTAMP_TAG = sh(returnStdout: true, script: "cat TIMESTAMP_TAG").trim()
                 }
-                withCredentials([string(credentialsId: 'LAUNCHABLE_TOKEN', variable: 'LAUNCHABLE_TOKEN')]) {
-                    sh '''
-                        set -o errexit
-                        pip3 install --user --upgrade launchable~=1.0 || true
-                        launchable verify || true
-                        echo "$(git submodule status)" || true
-
-                        export DOCKER_IMAGE_ID=$(docker inspect perconalab/pmm-server:${IMAGE} -f "{{.Id}}") || true
-
-                        launchable record build --name "${DOCKER_IMAGE_ID}" --lineage "perconalab/pmm-server:${IMAGE}" || true
-                    '''
-                }
             }
         }
     }
