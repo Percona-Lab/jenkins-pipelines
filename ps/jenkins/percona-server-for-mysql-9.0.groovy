@@ -477,6 +477,11 @@ parameters {
             }
         }
         stage('Build docker containers') {
+            // Skipped in experimental mode: the RPMs the docker images are built from are not published
+            when {
+                beforeAgent true
+                expression { env.EXPERIMENTALMODE != 'YES' }
+            }
             agent {
                 label 'launcher-x64'
             }
