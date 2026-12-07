@@ -146,7 +146,7 @@ pipeline {
                             " 2>&1 | tee build.log
 
                             if [[ -f \$(ls sources/results/*.tar.gz | head -1) ]]; then
-                                until aws s3 cp --no-progress --acl public-read sources/results/*.tar.gz s3://pxb-build-cache/${BUILD_TAG}/pxb9x.tar.gz; do
+                                until aws s3 cp --no-progress sources/results/*.tar.gz s3://pxb-build-cache/${BUILD_TAG}/pxb9x.tar.gz; do
                                     sleep 5
                                 done
                             else

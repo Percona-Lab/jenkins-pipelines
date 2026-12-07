@@ -133,7 +133,7 @@ pipeline {
                                 tar -zcvf results.tar.gz sources/results/results/
                                 mv results.tar.gz sources/results/
                             fi
-                            until aws s3 sync --no-progress --acl public-read --exclude 'binary.tar.gz' ./sources/results/ s3://pxb-build-cache/${BUILD_TAG}/; do
+                            until aws s3 sync --no-progress --exclude 'binary.tar.gz' ./sources/results/ s3://pxb-build-cache/${BUILD_TAG}/; do
                                 sleep 5
                             done
                         '''
