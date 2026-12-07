@@ -74,8 +74,6 @@ void shutdownCluster(Map clusterCfg, Map libraries = [:]) {
     }
 }
 
-// Curl is not piped into jq. A 404 would otherwise leave jq with empty input and
-// exit 0, and the blank version is later treated as the GitHub latest release.
 String resolveRke2ChannelVersion(String channel) {
     withEnv(["RKE2_CHANNEL=${channel}"]) {
         return sh(
@@ -83,9 +81,23 @@ String resolveRke2ChannelVersion(String channel) {
                 version=
                 attempt=1
                 while [ "$attempt" -le 3 ]; do
-                    body=$(curl -fsSL --connect-timeout 15 --max-time 60 https://update.rke2.io/v1-release/channels) || body=
+                    case "$RKE2_CHANNEL" in
+                        stable|latest)
+                            url="https://api.github.com/repos/rancher/rke2/releases/latest"
+                            jq_filter='.tag_name // empty'
+                            ;;
+                        testing)
+                            url="https://api.github.com/repos/rancher/rke2/releases?per_page=100"
+                            jq_filter='[.[] | select(.prerelease == true and (.tag_name | contains("+rke2")))] | .[0].tag_name // empty'
+                            ;;
+                        *)
+                            url="https://api.github.com/repos/rancher/rke2/releases?per_page=100"
+                            jq_filter='[.[] | select(.prerelease == false and (.tag_name | startswith($channel + ".") and contains("+rke2")))] | .[0].tag_name // empty'
+                            ;;
+                    esac
+                    body=$(curl -fsSL --connect-timeout 15 --max-time 60 -H "Accept: application/vnd.github+json" "$url") || body=
                     if [ -n "$body" ]; then
-                        version=$(printf '%s' "$body" | jq -r --arg channel "$RKE2_CHANNEL" '.data[] | select(.id == $channel) | .latest') || version=
+                        version=$(printf '%s' "$body" | jq -r --arg channel "$RKE2_CHANNEL" "$jq_filter") || version=
                     else
                         version=
                     fi
@@ -114,7 +126,10 @@ String getLatestPlatformVersion(String location, String channel, Map libraries) 
 }
 
 String getPlatformVersion(String version, Map libraries) {
-    def parts = version.tokenize('.')
+    if (version ==~ /^v\d+\.\d+\.\d+(?:-[\w.-]+)?\+rke2r\d+$/) {
+        return version
+    }
+    def parts = version.replaceFirst(/^v/, '').tokenize('.')
     def channel = "v${parts[0]}.${parts[1]}"
     return resolveRke2ChannelVersion(channel)
 }
