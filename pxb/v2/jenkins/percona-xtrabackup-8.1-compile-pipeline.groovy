@@ -70,11 +70,20 @@ pipeline {
                     }
                     sh 'echo Prepare: \$(date -u "+%s")'
                     echo 'Checking Percona XtraBackup branch version, JEN-913 prevent wrong version run'
+                    withCredentials([string(credentialsId: 'JNKPercona', variable: 'JNKPercona_token')]) {
+                        sh '''#!/bin/bash
+                            GIT_REPO_LINK=${GIT_REPO%.git}
+                            # A private repository is read with the JNKPercona token
+                            if [[ "${GIT_REPO_LINK}" =~ (post-eol|private|eol-dev) ]]; then
+                                GIT_REPO_LINK=$(echo ${GIT_REPO_LINK} | sed -e "s|github|x-access-token:${JNKPercona_token}@github|")
+                            fi
+                            RAW_VERSION_LINK=$(echo ${GIT_REPO_LINK} | sed -e "s:github.com:raw.githubusercontent.com:g")
+                            curl -fsSL ${RAW_VERSION_LINK}/${BRANCH}/XB_VERSION --output ${WORKSPACE}/XB_VERSION-${BUILD_NUMBER}
+                        '''
+                    }
                     sh '''#!/bin/bash
                         MY_BRANCH_BASE_MAJOR=8
                         MY_BRANCH_BASE_MINOR=0
-                        RAW_VERSION_LINK=$(echo ${GIT_REPO%.git} | sed -e "s:github.com:raw.githubusercontent.com:g")
-                        curl ${RAW_VERSION_LINK}/${BRANCH}/XB_VERSION --output ${WORKSPACE}/XB_VERSION-${BUILD_NUMBER}
                         source ${WORKSPACE}/XB_VERSION-${BUILD_NUMBER}
                         if ! [[ ${XB_VERSION_MAJOR}${XB_VERSION_MINOR} -gt ${MY_BRANCH_BASE_MAJOR}${MY_BRANCH_BASE_MINOR} ]] ; then
                             echo "Are you trying to build wrong branch?"
@@ -85,7 +94,7 @@ pipeline {
                         rm -f ${WORKSPACE}/XB_VERSION-${BUILD_NUMBER}
                     '''
                     checkout scm
-                    withCredentials([[$class: 'AmazonWebServicesCredentialsBinding', accessKeyVariable: 'AWS_ACCESS_KEY_ID', credentialsId: '24e68886-c552-4033-8503-ed85bbaa31f3', secretKeyVariable: 'AWS_SECRET_ACCESS_KEY']]) {
+                    withCredentials([[$class: 'AmazonWebServicesCredentialsBinding', accessKeyVariable: 'AWS_ACCESS_KEY_ID', credentialsId: '24e68886-c552-4033-8503-ed85bbaa31f3', secretKeyVariable: 'AWS_SECRET_ACCESS_KEY'], string(credentialsId: 'JNKPercona', variable: 'JNKPercona_token')]) {
                         sh '''#!/bin/bash
                             # sudo is needed for better node recovery after compilation failure
                             # if building failed on compilation stage directory will have files owned by docker user
