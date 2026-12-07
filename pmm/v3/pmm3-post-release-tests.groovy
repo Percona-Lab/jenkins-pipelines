@@ -27,7 +27,9 @@ library changelog: false, identifier: 'v3lib@master', retriever: modernSCM(
 //                        pmm3-ha-upgrade-tests builds on CLUSTER_TYPE: the released pmm-ha
 //                        chart installed, and the previous release's chart upgraded to it
 //
-// Ends with a one-line result in #qa-automation.
+// Ends with a one-line result in #qa-automation. On a main run it also fires the release Routine
+// twice: post-release-ready when Published release passes (the release PRs open), and
+// post-release-passed when everything passes (the Jira close-out).
 
 String fetch(String url) {
     try {
@@ -159,6 +161,10 @@ pipeline {
             choices: ['OpenShift', 'EKS'],
             description: 'Kubernetes platform of the HA builds',
             name: 'CLUSTER_TYPE')
+        booleanParam(
+            defaultValue: true,
+            description: 'On failure, fire the Investigator routine. Its own re-runs pass false.',
+            name: 'NOTIFY_INVESTIGATOR')
     }
     options {
         skipDefaultCheckout()
@@ -430,6 +436,14 @@ ENDSSH
                         always {
                             deleteDir()
                         }
+                        // The checks that need no merge passed: the release PRs can open now.
+                        success {
+                            script {
+                                if (params.PMM_QA_GIT_BRANCH == 'main') {
+                                    fireReleaseRoutine('post-release-ready', env.PMM_SERVER_LATEST)
+                                }
+                            }
+                        }
                     }
                 }
                 stage('Docker upgrade') {
@@ -652,6 +666,35 @@ ENDSSH
                 def result = currentBuild.currentResult
                 slackSend botUser: true, channel: '#qa-automation', color: result == 'SUCCESS' ? '#00FF00' : '#FF0000',
                           message: "PMM ${env.PMM_SERVER_LATEST ?: params.PMM_VERSION} post-release tests: ${result}. ${env.BUILD_URL}"
+            }
+        }
+        success {
+            script {
+                if (params.PMM_QA_GIT_BRANCH == 'main') {
+                    node(params.USE_ONDEMAND != false ? 'agent-amd64-ondemand' : 'agent-amd64') {
+                        fireReleaseRoutine('post-release-passed', env.PMM_SERVER_LATEST)
+                    }
+                }
+            }
+        }
+        // Only a main run wakes the Investigator; a branch run is someone's experiment.
+        failure {
+            script {
+                if (params.NOTIFY_INVESTIGATOR != false && params.PMM_QA_GIT_BRANCH == 'main') {
+                    def version = env.PMM_SERVER_LATEST ?: params.PMM_VERSION
+                    node(params.USE_ONDEMAND != false ? 'agent-amd64-ondemand' : 'agent-amd64') {
+                        fireRoutine('Investigator routine', 'INVESTIGATOR_ROUTINE',
+                            "PMM ${version} post-release tests failed: ${env.BUILD_URL}\n\n" +
+                            "Find the root cause of each failed stage. For a test or setup bug, fix it, then re-run " +
+                            "pmm3-post-release-testing with PMM_VERSION=${version}, PMM_QA_GIT_BRANCH set to your fix branch " +
+                            "and NOTIFY_INVESTIGATOR=false until it is green, and only then open the fix PR. That PR joins " +
+                            "the release PRs of PMM ${version}. For a product bug, file it in Jira with its cause.\n\n" +
+                            "When you finish, post exactly this one line, nothing else, with " +
+                            "\"\${CLAUDE_PLUGIN_ROOT}/scripts/slack-bot.sh\" post '#qa-automation' -\n" +
+                            "  PMM ${version} post-release investigation finished: <N> test bug, <N> setup bug, " +
+                            "<N> product bug, <N> unstable. PRs: <links or none>")
+                    }
+                }
             }
         }
     }

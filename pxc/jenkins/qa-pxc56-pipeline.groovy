@@ -118,10 +118,10 @@ pipeline {
                                 " 2>&1 | tee build.log
                              
                                 if [[ -f \$(ls pxc/sources/galera3/results/libgalera_smm.so | head -1) ]]; then
-                                    until aws s3 cp --no-progress --acl public-read pxc/sources/galera3/results/libgalera_smm.so s3://pxc-build-cache/${BUILD_TAG}/libgalera_smm.so; do
+                                    until aws s3 cp --no-progress pxc/sources/galera3/results/libgalera_smm.so s3://pxc-build-cache/${BUILD_TAG}/libgalera_smm.so; do
                                         sleep 5
                                     done
-                                    until aws s3 cp --no-progress --acl public-read pxc/sources/galera3/results/garbd s3://pxc-build-cache/${BUILD_TAG}/garbd; do
+                                    until aws s3 cp --no-progress pxc/sources/galera3/results/garbd s3://pxc-build-cache/${BUILD_TAG}/garbd; do
                                         sleep 5
                                     done
                                 else
@@ -157,7 +157,7 @@ pipeline {
                                 " 2>&1 | tee build.log
                              
                                 if [[ -f \$(ls pxc/sources/pxb23/results/*.tar.gz | head -1) ]]; then
-                                    until aws s3 cp --no-progress --acl public-read pxc/sources/pxb23/results/*.tar.gz s3://pxc-build-cache/${BUILD_TAG}/pxb23.tar.gz; do
+                                    until aws s3 cp --no-progress pxc/sources/pxb23/results/*.tar.gz s3://pxc-build-cache/${BUILD_TAG}/pxb23.tar.gz; do
                                         sleep 5
                                     done
                                 else
@@ -204,7 +204,7 @@ pipeline {
                             " 2>&1 | tee build.log
                           
                             if [[ -f \$(ls pxc/sources/pxc56/results/*.tar.gz | head -1) ]]; then
-                                until aws s3 cp --no-progress --acl public-read pxc/sources/pxc56/results/*.tar.gz s3://pxc-build-cache/${BUILD_TAG}/pxc56.tar.gz; do
+                                until aws s3 cp --no-progress pxc/sources/pxc56/results/*.tar.gz s3://pxc-build-cache/${BUILD_TAG}/pxc56.tar.gz; do
                                     sleep 5
                                 done
                             else
