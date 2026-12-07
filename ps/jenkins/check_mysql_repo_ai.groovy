@@ -70,6 +70,9 @@ pipeline {
         disableConcurrentBuilds()
         buildDiscarder(logRotator(numToKeepStr: '10', artifactNumToKeepStr: '10'))
         timestamps()
+        // The sheet job copies csv_ai from this build. Production mode
+        // rejects that copy unless this job names the reader.
+        copyArtifactPermission('check-mysql-repo-sheet')
     }
     stages {
         stage('Fetch report') {
@@ -95,12 +98,12 @@ pipeline {
         }
         stage('Clone MySQL') {
             steps {
-                // Public repo. Blobs are fetched later, when git show reads
-                // a commit. The commit graph is still required.
+                // A full clone. The review mount is read-only, so a later
+                // git show cannot fetch a blob that --filter=blob:none omitted.
                 sh """
                     set -o errexit
                     set -o xtrace
-                    git clone --filter=blob:none ${GitHubURL}/mysql/mysql-server mysql-server-repo
+                    git clone ${GitHubURL}/mysql/mysql-server mysql-server-repo
                 """
             }
         }
@@ -125,35 +128,54 @@ pipeline {
                         "AI_MODEL=${params.MODEL}",
                         "AI_EFFORT=${params.EFFORT}",
                     ]) {
-                        sh '''
+                        sh '''#!/bin/bash
                             set -o errexit
+                            set -o pipefail
                             set -o xtrace
-                            # Temporary probe. The ps3 image has no claude binary.
-                            # The native installer does not use Node. Remove this
-                            # block once claude is baked into the image.
-                            echo "PATH=$PATH"
-                            curl -fsSL https://claude.ai/install.sh -o /tmp/claude-install.sh
-                            bash /tmp/claude-install.sh
-                            export PATH="${HOME}/.local/bin:${PATH}"
-                            hash -r
-                            command -v claude
-                            claude --version
-                            mkdir -p csv_ai
-                            found=0
-                            for csv in *_no_ai.csv; do
-                                [ -f "$csv" ] || continue
-                                found=1
-                                python3 -u check_mysql_repo_ai.py \
-                                    -i mysql-server-repo \
-                                    -o csv_ai \
-                                    --model "$AI_MODEL" \
-                                    --effort "$AI_EFFORT" \
-                                    "$csv"
-                            done
-                            if [ "$found" -eq 0 ]; then
+                            mkdir -p csv_ai ai-in ai-image
+                            find . -maxdepth 1 -type f -name '*_no_ai.csv' -exec cp {} ai-in/ \\;
+                            cp check_mysql_repo_ai.py ai-in/check_mysql_repo_ai.py
+                            # /tmp in the container is noexec, so the wrapper
+                            # cannot be written there. Install it on the image.
+                            PYTHONPATH=. python3 - <<'PY'
+from pathlib import Path
+import check_mysql_repo_ai as ai
+ai.install_git_wrapper(Path("ai-image/mysql-ai-git"))
+PY
+                            if ! find ai-in -maxdepth 1 -type f -name '*_no_ai.csv' | grep -q .; then
                                 echo "ERROR: no *_no_ai.csv was copied"
                                 exit 1
                             fi
+                            cat > ai-image/Dockerfile <<'EOF'
+FROM python:3.12-bookworm
+RUN apt-get update \\
+ && apt-get install -y --no-install-recommends git curl ca-certificates \\
+ && rm -rf /var/lib/apt/lists/*
+COPY --chmod=755 mysql-ai-git/git /usr/local/libexec/mysql-ai-git/git
+RUN curl -fsSL https://claude.ai/install.sh -o /tmp/claude-install.sh \\
+ && bash /tmp/claude-install.sh \\
+ && install -m 755 /root/.local/bin/claude /usr/local/bin/claude
+EOF
+                            docker build -t mysql-ai-review ai-image
+                            # The workspace stays outside. The model can see the
+                            # checkout only at /mysql, and that mount is read-only.
+                            # csv_ai is the only writable output. --network host
+                            # lets Bedrock use the agent instance role.
+                            docker run --rm --read-only \\
+                                --network host \\
+                                --user "$(id -u):$(id -g)" \\
+                                --tmpfs /tmp \\
+                                --mount "type=bind,src=$WORKSPACE/mysql-server-repo,dst=/mysql,readonly" \\
+                                --mount "type=bind,src=$WORKSPACE/csv_ai,dst=/csv_ai" \\
+                                --mount "type=bind,src=$WORKSPACE/ai-in,dst=/in,readonly" \\
+                                -e HOME=/tmp \\
+                                -e PYTHONDONTWRITEBYTECODE=1 \\
+                                -e CLAUDE_CODE_USE_BEDROCK \\
+                                -e MYSQL_AI_GIT_DIR=/usr/local/libexec/mysql-ai-git \\
+                                -e AI_MODEL \\
+                                -e AI_EFFORT \\
+                                mysql-ai-review \\
+                                bash -lc 'python3 /in/check_mysql_repo_ai.py -i /mysql -o /csv_ai /in/*_no_ai.csv --model "$AI_MODEL" --effort "$AI_EFFORT"'
                         '''
                     }
                 }
