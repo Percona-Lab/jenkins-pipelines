@@ -1,0 +1,17 @@
+- job:
+    name: orchestrator-autobuild
+    project-type: pipeline
+    description: |
+        Do not edit this job through the web!
+        Check orchestrator repo for new release tags to build packages
+    pipeline-scm:
+      scm:
+        - git:
+            url: https://github.com/Percona-Lab/jenkins-pipelines.git
+            branches:
+            - 'hetzner'
+            wipe-workspace: false
+      lightweight-checkout: true
+      script-path: orchestrator/jenkins/get-orchestrator-tags.groovy
+    triggers:
+      - timed: "H/20 * * * *"

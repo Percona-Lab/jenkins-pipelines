@@ -52,6 +52,9 @@ void buildStage(String DOCKER_OS, String STAGE_PARAM) {
             # Use the GitHub mirror instead of git.savannah.gnu.org
             sed -i 's|git.savannah.gnu.org/git|github.com/cgitmirror|g' ps_builder.sh
             grep -n 'github.com/cgitmirror' ps_builder.sh || true
+            # Rename *.ddeb debug packages to *.deb right before they are copied to the deb folders
+            sed -i 's#^\\( *\\)cp \\\$WORKDIR/\\*\\.deb \\\$WORKDIR/deb\$#\\1for ddeb in \$WORKDIR/*.ddeb; do\\n\\1    [ -e "\${ddeb}" ] || continue\\n\\1    mv -v "\${ddeb}" "\${ddeb%.ddeb}.deb"\\n\\1done\\n&#' ps_builder.sh
+            grep -n -B1 -A5 'for ddeb in' ps_builder.sh || true
             export build_dir=\$(pwd -P)
             if [ "$DOCKER_OS" = "none" ]; then
                 set -o xtrace
@@ -133,7 +136,7 @@ def installDependencies(def nodeName) {
             echo "Unexpected node name: ${nodeName}"
         }
     } catch (Exception e) {
-        slackNotify("${SLACKNOTIFY}", "#FF0000", "[${JOB_NAME}]: Server Provision for Mini Package Testing for ${nodeName} at ${BRANCH}  FAILED !!")
+        slackNotify("${SLACKNOTIFY}", "#FF0000", "❌ [${JOB_NAME}]: Server Provision for Mini Package Testing for ${nodeName} at ${BRANCH}  FAILED !!")
     }
 
 }
@@ -161,7 +164,7 @@ def runPlaybook(def nodeName) {
             ${playbook_path}
         """
     } catch (Exception e) {
-        slackNotify("${SLACKNOTIFY}", "#FF0000", "[${JOB_NAME}]: Mini Package Testing for ${nodeName} at ${BRANCH}  FAILED !!!")
+        slackNotify("${SLACKNOTIFY}", "#FF0000", "❌ [${JOB_NAME}]: Mini Package Testing for ${nodeName} at ${BRANCH}  FAILED !!!")
         mini_test_error="True"
     }
 }
@@ -216,10 +219,6 @@ parameters {
         string(defaultValue: '1', description: 'RPM version', name: 'RPM_RELEASE')
         string(defaultValue: '1', description: 'DEB version', name: 'DEB_RELEASE')
         choice(
-            choices: 'ON\nOFF',
-            description: 'Compile with ZenFS support?, only affects Ubuntu Hirsute',
-            name: 'ENABLE_ZENFS')
-        choice(
             choices: 'NO\nYES',
             description: 'Enable fipsmode',
             name: 'FIPSMODE')
@@ -261,7 +260,7 @@ parameters {
                 label params.CLOUD == 'Hetzner' ? 'docker-x64' : 'docker-32gb'
             }
             steps {
-                slackNotify("${SLACKNOTIFY}", "#00FF00", "[${JOB_NAME}]: starting build for ${BRANCH} - [${BUILD_URL}]")
+                slackNotify("${SLACKNOTIFY}", "#00FF00", "🚀 [${JOB_NAME}]: starting build for ${BRANCH} - [${BUILD_URL}]")
                 cleanUpWS()
                 installCli("rpm")
                 buildStage("ubuntu:jammy", "--get_sources=1")
@@ -388,8 +387,8 @@ parameters {
                 script {
                     def tarballStages = [
                         'Oracle Linux 8 binary tarball', 'Oracle Linux 8 debug tarball',
-                        'Oracle Linux 9 tarball', 'Oracle Linux 9 ZenFS tarball', 'Oracle Linux 9 debug tarball',
-                        'Ubuntu Jammy(22.04) tarball', 'Ubuntu Jammy(22.04) ZenFS tarball', 'Ubuntu Jammy(22.04) debug tarball'
+                        'Oracle Linux 9 tarball', 'Oracle Linux 9 debug tarball', 'Oracle Linux 9 tarball ARM',
+                        'Ubuntu Jammy(22.04) tarball', 'Ubuntu Jammy(22.04) debug tarball', 'Ubuntu Jammy(22.04) tarball ARM'
                     ]
                     def requestedStages = params.BUILD_STAGES ? params.BUILD_STAGES.split(',').collect { it.trim() } : []
                     if (env.EXPERIMENTALMODE == 'NO' && (!requestedStages || requestedStages.any { tarballStages.contains(it) })) {
@@ -478,6 +477,11 @@ parameters {
             }
         }
         stage('Build docker containers') {
+            // Skipped in experimental mode: the RPMs the docker images are built from are not published
+            when {
+                beforeAgent true
+                expression { env.EXPERIMENTALMODE != 'YES' }
+            }
             agent {
                 label 'launcher-x64'
             }
@@ -502,12 +506,12 @@ parameters {
         success {
             script {
                 if (env.FIPSMODE == 'YES') {
-                    slackNotify("${SLACKNOTIFY}", "#00FF00", "[${JOB_NAME}]: PRO build has been finished successfully for ${BRANCH} - [${BUILD_URL}]")
+                    slackNotify("${SLACKNOTIFY}", "#00FF00", "✅ [${JOB_NAME}]: PRO build has been finished successfully for ${BRANCH} - [${BUILD_URL}]")
                 } else {
-                    slackNotify("${SLACKNOTIFY}", "#00FF00", "[${JOB_NAME}]: build has been finished successfully for ${BRANCH} - [${BUILD_URL}]")
+                    slackNotify("${SLACKNOTIFY}", "#00FF00", "✅ [${JOB_NAME}]: build has been finished successfully for ${BRANCH} - [${BUILD_URL}]")
                 }
             }
-            slackNotify("${SLACKNOTIFY}", "#00FF00", "[${JOB_NAME}]: Triggering Builds for Package Testing for ${BRANCH} - [${BUILD_URL}]")
+            slackNotify("${SLACKNOTIFY}", "#00FF00", "🧪 [${JOB_NAME}]: Triggering Builds for Package Testing for ${BRANCH} - [${BUILD_URL}]")
             unstash 'properties'
             script {
                 currentBuild.description = "Built on ${BRANCH}; path to packages: ${COMPONENT}/${AWS_STASH_PATH}"
@@ -515,7 +519,21 @@ parameters {
             deleteDir()
         }
         failure {
-            slackNotify("${SLACKNOTIFY}", "#FF0000", "[${JOB_NAME}]: build failed for ${BRANCH} - [${BUILD_URL}]")
+            slackNotify("${SLACKNOTIFY}", "#FF0000", "❌ [${JOB_NAME}]: build failed for ${BRANCH} - [${BUILD_URL}]")
+            script {
+                currentBuild.description = "Built on ${BRANCH}"
+            }
+            deleteDir()
+        }
+        unstable {
+            slackNotify("${SLACKNOTIFY}", "#FFFF00", "⚠️ [${JOB_NAME}]: build finished with warnings (unstable) for ${BRANCH} - [${BUILD_URL}]")
+            script {
+                currentBuild.description = "Built on ${BRANCH}"
+            }
+            deleteDir()
+        }
+        aborted {
+            slackNotify("${SLACKNOTIFY}", "#FF0000", "🛑 [${JOB_NAME}]: build aborted for ${BRANCH} - [${BUILD_URL}]")
             script {
                 currentBuild.description = "Built on ${BRANCH}"
             }
