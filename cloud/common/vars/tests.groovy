@@ -912,6 +912,18 @@ void markTestForRetryAlone(List tests, Integer testId, Integer attemptsDone) {
     }
 }
 
+// The clusters the pending tests can use at the same time: one per ownCluster test, and the others
+// perCluster to a cluster.
+@com.cloudbees.groovy.cps.NonCPS
+Integer clustersNeeded(List tests, Integer perCluster) {
+    synchronized (tests) {
+        def pending = tests.findAll { test -> test.result == 'skipped' }
+        def own = pending.count { test -> test.ownCluster } as Integer
+        def shared = pending.size() - own
+        return own + (int) Math.ceil(shared / (double) perCluster)
+    }
+}
+
 @com.cloudbees.groovy.cps.NonCPS
 Integer countSkippedTests(List tests) {
     synchronized (tests) {
@@ -980,6 +992,10 @@ void runTest(Map testConfig) {
     }
 
     try {
+        if (testVariables.allure) {
+            // Marks the results of this call: every attempt here runs on this cluster and slot.
+            sh "mkdir -p source/e2e-tests/allure-results && touch source/e2e-tests/allure-results/.${testName}.attempt"
+        }
         for (int attempt = firstAttempt; attempt <= maxAttempts; attempt++) {
             echo "The ${testName} test was started on cluster ${getClusterFullName(testVariables.cluster_name, clusterSuffix)} (attempt ${attempt}/${maxAttempts}, timeout ${testTimeoutMinutes} min)!"
 
@@ -991,9 +1007,6 @@ void runTest(Map testConfig) {
                 def command = defineTestCommand(testVariables, testName)
                 // One Allure results folder per test: slots on a cluster share one checkout.
                 def allureExports = testVariables.allure ? "export ALLURE_RESULTS_DIR=e2e-tests/allure-results/${testName}" : ''
-                if (testVariables.allure) {
-                    sh "mkdir -p source/e2e-tests/allure-results && touch source/e2e-tests/allure-results/.${testName}.attempt"
-                }
 
                 timeout(time: testTimeoutMinutes, unit: 'MINUTES') {
                     exitCode = sh(
@@ -1019,17 +1032,6 @@ void runTest(Map testConfig) {
                 echo "The ${testName} test timed out after ${testTimeoutMinutes} minutes"
             } catch (exc) {
                 echo "Error occurred while running test ${testName}: ${exc}"
-            }
-
-            if (testVariables.allure) {
-                // As in the operator PR checks: the Allure timeline shows one row per cluster and
-                // one lane per slot, instead of the agent's hostname and the pytest process.
-                testVariables.libraries.tools.labelAllureResults(
-                    "source/e2e-tests/allure-results/${testName}",
-                    "source/e2e-tests/allure-results/.${testName}.attempt",
-                    getClusterFullName(testVariables.cluster_name, clusterSuffix),
-                    testConfig.slotName ?: "${clusterSuffix}-slot1"
-                )
             }
 
             if (exitCode == 0) {
@@ -1108,6 +1110,19 @@ void runTest(Map testConfig) {
         }
         stash name: "report-${testName}", includes: "source/e2e-tests/reports/${testName}.*", allowEmpty: true
         if (testVariables.allure) {
+            // As in the operator PR checks: the Allure timeline shows one row per cluster and one lane
+            // per slot, instead of the agent's hostname and the pytest process. Done here so that an
+            // attempt killed by the job timeout or an abort is labeled too.
+            try {
+                testVariables.libraries.tools.labelAllureResults(
+                    "source/e2e-tests/allure-results/${testName}",
+                    "source/e2e-tests/allure-results/.${testName}.attempt",
+                    getClusterFullName(testVariables.cluster_name, clusterSuffix),
+                    testConfig.slotName ?: "${clusterSuffix}-slot1"
+                )
+            } catch (labelErr) {
+                echo "Warning: failed to label the Allure results of ${testName}: ${labelErr}"
+            }
             stash name: "allure-${testName}", includes: "source/e2e-tests/allure-results/${testName}/**", allowEmpty: true
         }
         if (!requeued) {
@@ -1436,11 +1451,13 @@ void clusterRunnerWithProviderCredentials(String clusterSuffix, Map testVariable
 Map buildParallelClusterStages(Map testVariables) {
     def parallelStages = [:]
     def pendingTests = countSkippedTests(testVariables.tests ?: [])
+    def perCluster = testsPerCluster(testVariables)
 
-    // Never start more agents and clusters than there are tests left to run.
+    // Never start more agents and clusters than the pending tests can use at the same time.
     def maxClusters = testVariables.numClusters as Integer
-    def clusterCount = pendingTests < maxClusters ? pendingTests : maxClusters
-    echo "Starting ${clusterCount} of ${maxClusters} clusters for ${pendingTests} pending tests"
+    def needed = clustersNeeded(testVariables.tests ?: [], perCluster)
+    def clusterCount = needed < maxClusters ? needed : maxClusters
+    echo "Starting ${clusterCount} of ${maxClusters} clusters for ${pendingTests} pending tests (${perCluster} per cluster)"
 
     if (clusterCount > 0) {
         prepareTestSources(testVariables)
@@ -1454,7 +1471,7 @@ Map buildParallelClusterStages(Map testVariables) {
         if (i > clusterCount) {
             parallelStages[clusterSuffix] = {
                 stage(clusterSuffix) {
-                    echo "SKIP: ${clusterSuffix} is not needed, only ${pendingTests} tests are pending."
+                    echo "SKIP: ${clusterSuffix} is not needed, ${clusterCount} clusters run the ${pendingTests} pending tests."
                     org.jenkinsci.plugins.pipeline.modeldefinition.Utils.markStageSkippedForConditional(clusterSuffix)
                 }
             }
