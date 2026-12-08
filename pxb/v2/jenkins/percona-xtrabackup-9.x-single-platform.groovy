@@ -114,10 +114,19 @@ pipeline {
                     }
                     sh 'echo Prepare: \$(date -u "+%s")'
                     echo 'Checking Percona XtraBackup branch version'
+                    withCredentials([string(credentialsId: 'JNKPercona', variable: 'JNKPercona_token')]) {
+                        sh '''#!/bin/bash
+                            GIT_REPO_LINK=${GIT_REPO%.git}
+                            # A private repository is read with the JNKPercona token
+                            if [[ "${GIT_REPO_LINK}" =~ (post-eol|private|eol-dev) ]]; then
+                                GIT_REPO_LINK=$(echo ${GIT_REPO_LINK} | sed -e "s|github|x-access-token:${JNKPercona_token}@github|")
+                            fi
+                            RAW_VERSION_LINK=$(echo ${GIT_REPO_LINK} | sed -e "s:github.com:raw.githubusercontent.com:g")
+                            curl -fsSL ${RAW_VERSION_LINK}/${BRANCH}/XB_VERSION --output ${WORKSPACE}/XB_VERSION-${BUILD_NUMBER}
+                        '''
+                    }
                     sh '''#!/bin/bash
                         MY_BRANCH_BASE_MAJOR=9
-                        RAW_VERSION_LINK=$(echo ${GIT_REPO%.git} | sed -e "s:github.com:raw.githubusercontent.com:g")
-                        curl ${RAW_VERSION_LINK}/${BRANCH}/XB_VERSION --output ${WORKSPACE}/XB_VERSION-${BUILD_NUMBER}
                         source ${WORKSPACE}/XB_VERSION-${BUILD_NUMBER}
                         if [[ ${XB_VERSION_MAJOR} -lt ${MY_BRANCH_BASE_MAJOR} ]]; then
                             echo "Are you trying to build wrong branch?"
@@ -128,7 +137,7 @@ pipeline {
                         rm -f ${WORKSPACE}/XB_VERSION-${BUILD_NUMBER}
                     '''
                     checkout scm
-                    withCredentials([[$class: 'AmazonWebServicesCredentialsBinding', accessKeyVariable: 'AWS_ACCESS_KEY_ID', credentialsId: '24e68886-c552-4033-8503-ed85bbaa31f3', secretKeyVariable: 'AWS_SECRET_ACCESS_KEY']]) {
+                    withCredentials([[$class: 'AmazonWebServicesCredentialsBinding', accessKeyVariable: 'AWS_ACCESS_KEY_ID', credentialsId: '24e68886-c552-4033-8503-ed85bbaa31f3', secretKeyVariable: 'AWS_SECRET_ACCESS_KEY'], string(credentialsId: 'JNKPercona', variable: 'JNKPercona_token')]) {
                         sh '''#!/bin/bash
                             sudo git reset --hard
                             sudo git clean -xdf
@@ -146,7 +155,7 @@ pipeline {
                             " 2>&1 | tee build.log
 
                             if [[ -f \$(ls sources/results/*.tar.gz | head -1) ]]; then
-                                until aws s3 cp --no-progress --acl public-read sources/results/*.tar.gz s3://pxb-build-cache/${BUILD_TAG}/pxb9x.tar.gz; do
+                                until aws s3 cp --no-progress sources/results/*.tar.gz s3://pxb-build-cache/${BUILD_TAG}/pxb9x.tar.gz; do
                                     sleep 5
                                 done
                             else

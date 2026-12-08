@@ -71,11 +71,20 @@ pipeline {
                     }
                     sh 'echo Prepare: \$(date -u "+%s")'
                     echo 'Checking Percona XtraBackup branch version, JEN-913 prevent wrong version run'
+                    withCredentials([string(credentialsId: 'JNKPercona', variable: 'JNKPercona_token')]) {
+                        sh '''#!/bin/bash
+                            GIT_REPO_LINK=${GIT_REPO%.git}
+                            # A private repository is read with the JNKPercona token
+                            if [[ "${GIT_REPO_LINK}" =~ (post-eol|private|eol-dev) ]]; then
+                                GIT_REPO_LINK=$(echo ${GIT_REPO_LINK} | sed -e "s|github|x-access-token:${JNKPercona_token}@github|")
+                            fi
+                            RAW_VERSION_LINK=$(echo ${GIT_REPO_LINK} | sed -e "s:github.com:raw.githubusercontent.com:g")
+                            curl -fsSL ${RAW_VERSION_LINK}/${BRANCH}/XB_VERSION --output ${WORKSPACE}/XB_VERSION-${BUILD_NUMBER}
+                        '''
+                    }
                     sh '''#!/bin/bash
                         MY_BRANCH_BASE_MAJOR=8
                         MY_BRANCH_BASE_MINOR=0
-                        RAW_VERSION_LINK=$(echo ${GIT_REPO%.git} | sed -e "s:github.com:raw.githubusercontent.com:g")
-                        curl ${RAW_VERSION_LINK}/${BRANCH}/XB_VERSION --output ${WORKSPACE}/XB_VERSION-${BUILD_NUMBER}
                         source ${WORKSPACE}/XB_VERSION-${BUILD_NUMBER}
                         if [[ ${XB_VERSION_MAJOR} -lt ${MY_BRANCH_BASE_MAJOR} ]] ; then
                             echo "Are you trying to build wrong branch?"
@@ -86,7 +95,7 @@ pipeline {
                         rm -f ${WORKSPACE}/XB_VERSION-${BUILD_NUMBER}
                     '''
                     checkout scm
-                    withCredentials([[$class: 'AmazonWebServicesCredentialsBinding', accessKeyVariable: 'AWS_ACCESS_KEY_ID', credentialsId: '24e68886-c552-4033-8503-ed85bbaa31f3', secretKeyVariable: 'AWS_SECRET_ACCESS_KEY']]) {
+                    withCredentials([[$class: 'AmazonWebServicesCredentialsBinding', accessKeyVariable: 'AWS_ACCESS_KEY_ID', credentialsId: '24e68886-c552-4033-8503-ed85bbaa31f3', secretKeyVariable: 'AWS_SECRET_ACCESS_KEY'], string(credentialsId: 'JNKPercona', variable: 'JNKPercona_token')]) {
                         sh '''#!/bin/bash
                             # sudo is needed for better node recovery after compilation failure
                             # if building failed on compilation stage directory will have files owned by docker user
@@ -113,13 +122,13 @@ pipeline {
                             gzip build.log
 
                             if [[ -f build.log.gz ]]; then
-                                until aws s3 cp --no-progress --acl public-read build.log.gz s3://pxb-build-cache/${BUILD_TAG}/build.log.gz; do
+                                until aws s3 cp --no-progress build.log.gz s3://pxb-build-cache/${BUILD_TAG}/build.log.gz; do
                                     sleep 5
                                 done
                             fi
 
                             if [[ -f \$(ls sources/results/*.tar.gz | head -1) ]]; then
-                                until aws s3 cp --no-progress --acl public-read sources/results/*.tar.gz s3://pxb-build-cache/${BUILD_TAG}/; do
+                                until aws s3 cp --no-progress sources/results/*.tar.gz s3://pxb-build-cache/${BUILD_TAG}/; do
                                     sleep 5
                                 done
                             else
@@ -143,10 +152,12 @@ pipeline {
                             sh '''
                                 aws s3 cp --no-progress s3://pxb-build-cache/${BUILD_TAG}/build.log.gz ./build.log.gz
                                 gunzip < build.log.gz > build.log
-                                echo "
-                                    binary    - https://s3.us-east-2.amazonaws.com/pxb-build-cache/${BUILD_TAG}/binary.tar.gz
-                                    build log - https://s3.us-east-2.amazonaws.com/pxb-build-cache/${BUILD_TAG}/build.log.gz
-                                " > public_url
+                                set +x
+                                : > public_url
+                                for KEY in $(aws s3 ls s3://pxb-build-cache/${BUILD_TAG}/ | awk '{print $4}'); do
+                                    URL=$(aws s3 presign --region us-west-2 --expires-in 604800 s3://pxb-build-cache/${BUILD_TAG}/${KEY} 2>/dev/null) || URL="aws s3 cp s3://pxb-build-cache/${BUILD_TAG}/${KEY} ."
+                                    echo "${KEY} - ${URL}" >> public_url
+                                done
                             '''
                         }
                         recordIssues enabledForFailure: true, tools: [gcc(pattern: 'build.log')]
