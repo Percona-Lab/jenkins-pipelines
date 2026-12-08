@@ -30,24 +30,34 @@ List<String> parseImages(String rawInput) {
 
 void scanImage(String image) {
     withCredentials([usernamePassword(credentialsId: 'hub.docker.com', passwordVariable: 'PASS', usernameVariable: 'USER')]) {
-        sh """
-            IMAGE='${image}'
-            IMAGE_ID=\$(echo "\$IMAGE" | sed 's#[/:]#-#g')
-            TrivyLog="$WORKSPACE/trivy-\${IMAGE_ID}.xml"
-            ClairBomLog="$WORKSPACE/claircore-bom-\${IMAGE_ID}.txt"
+        withEnv(["IMAGE=${image}"]) {
+            sh '''
+                IMAGE_ID=$(echo "$IMAGE" | sed 's#[/:]#-#g')
+                export IMAGE_ID
+                export TrivyLog="$WORKSPACE/trivy-${IMAGE_ID}.xml"
+                export ClairBomLog="$WORKSPACE/claircore-bom-${IMAGE_ID}.txt"
 
-            sg docker -c "
-                echo "\$PASS" | docker login -u "\$USER" --password-stdin
-                /usr/local/bin/trivy -q --cache-dir /mnt/jenkins/trivy-${JOB_NAME}/ image --format template --template @/usr/local/bin/contrib/junit.tpl -o \$TrivyLog --timeout 10m0s --ignore-unfixed --exit-code 0 --severity HIGH,CRITICAL \$IMAGE
-                docker pull -q \$IMAGE
-                CID=\\\$(docker create \$IMAGE)
-                docker export \\\$CID | $WORKSPACE/check-claircore-bom -tar -image \$IMAGE -out \$ClairBomLog || true
-                docker rm -f \\\$CID >/dev/null || true
-                docker logout
-            "
+                sg docker -c '
+                    set -e
+                    CID=""
+                    cleanup() {
+                        if [ -n "$CID" ]; then
+                            docker rm -f "$CID" >/dev/null 2>&1 || true
+                        fi
+                        docker logout >/dev/null 2>&1 || true
+                    }
+                    trap cleanup EXIT
 
-            perl -pi -e 's/<testcase classname="/<testcase classname="'"\$IMAGE_ID"' :: /g; s/<testcase name="/<testcase name="'"\$IMAGE_ID"' :: /g' "\$TrivyLog"
-        """
+                    echo "$PASS" | docker login -u "$USER" --password-stdin
+                    /usr/local/bin/trivy -q --cache-dir "/mnt/jenkins/trivy-${JOB_NAME}/" image --format template --template @/usr/local/bin/contrib/junit.tpl -o "$TrivyLog" --timeout 10m0s --ignore-unfixed --exit-code 0 --severity HIGH,CRITICAL "$IMAGE"
+                    docker pull -q "$IMAGE"
+                    CID=$(docker create "$IMAGE" /)
+                    docker export "$CID" | "$WORKSPACE/check-claircore-bom" -tar -image "$IMAGE" -out "$ClairBomLog" || true
+                '
+
+                perl -pi -e 's/<testcase classname="/<testcase classname="'"$IMAGE_ID"' :: /g; s/<testcase name="/<testcase name="'"$IMAGE_ID"' :: /g' "$TrivyLog"
+            '''
+        }
     }
 }
 
@@ -145,7 +155,7 @@ IMAGE_MYSQL84=percona/percona-server:8.4.10-10.1''',
     stages {
         stage('Prepare') {
             steps {
-                git branch: 'master', url: 'https://github.com/Percona-Lab/jenkins-pipelines'
+                checkout scm
                 sh """
                     TRIVY_CHECKSUM="1816b632dfe529869c740c0913e36bd1629cb7688bd5634f4a858c1d57c88b75"
                     wget https://github.com/aquasecurity/trivy/releases/download/v\${TRIVY_VERSION}/trivy_\${TRIVY_VERSION}_Linux-64bit.tar.gz
@@ -157,11 +167,17 @@ IMAGE_MYSQL84=percona/percona-server:8.4.10-10.1''',
                     if ! command -v uv >/dev/null 2>&1; then
                         curl -LsSf https://astral.sh/uv/install.sh | sh
                     fi
-
-                    sg docker -c "
-                        docker run --rm -u \$(id -u):\$(id -g) -e HOME=/tmp -e GOCACHE=/tmp/gocache -e GOPATH=/tmp/gopath -v $WORKSPACE/cloud/scripts/check-claircore-bom:/src -v $WORKSPACE:/out -w /src golang:1.26-alpine sh -c 'CGO_ENABLED=0 go build -o /out/check-claircore-bom .'
-                    "
                 """
+                withCredentials([usernamePassword(credentialsId: 'hub.docker.com', passwordVariable: 'PASS', usernameVariable: 'USER')]) {
+                    sh '''
+                        sg docker -c '
+                            set -e
+                            trap "docker logout >/dev/null 2>&1 || true" EXIT
+                            echo "$PASS" | docker login -u "$USER" --password-stdin
+                            docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -e GOCACHE=/tmp/gocache -e GOPATH=/tmp/gopath -v "$WORKSPACE/cloud/scripts/check-claircore-bom:/src" -v "$WORKSPACE:/out" -w /src golang:1.26-alpine sh -c "CGO_ENABLED=0 go build -o /out/check-claircore-bom ."
+                        '
+                    '''
+                }
             }
         }
 

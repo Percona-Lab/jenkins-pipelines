@@ -22,7 +22,7 @@ type finding struct {
 func checkBOM(ctx context.Context, name string, r io.Reader) error {
 	format, err := bom.FormatFromName(name)
 	if err != nil {
-		return nil
+		return err
 	}
 
 	data, err := bom.ReadMax(r)
@@ -60,7 +60,7 @@ func scanTar(ctx context.Context, r io.Reader) ([]finding, error) {
 		}
 		entries++
 
-		if hdr.Typeflag != tar.TypeReg {
+		if hdr.Typeflag != tar.TypeReg && hdr.Typeflag != tar.TypeRegA {
 			continue
 		}
 		if _, err := bom.FormatFromName(hdr.Name); err != nil {

@@ -4,6 +4,8 @@ import (
 	"archive/tar"
 	"bytes"
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -138,5 +140,19 @@ func TestScanTarEmptyStream(t *testing.T) {
 	_, err := scanTar(context.Background(), bytes.NewReader(nil))
 	if err == nil {
 		t.Fatal("expected error for empty tar stream")
+	}
+}
+
+func TestScanFilesUnrecognizedFilename(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "sbom.json")
+	if err := os.WriteFile(p, []byte(missingRootDepSBOM), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	findings := scanFiles(context.Background(), []string{p})
+	if len(findings) != 1 {
+		t.Fatalf("expected 1 finding, got %d", len(findings))
+	}
+	if !strings.Contains(findings[0].err.Error(), "is not a CycloneDX filename") {
+		t.Fatalf("unexpected error: %v", findings[0].err)
 	}
 }
