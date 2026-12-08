@@ -465,6 +465,8 @@ def _mongodb_software_versions(versions: dict[str, str]) -> list[str]:
     _add_if_exists(lines, versions, "IMAGE_BACKUP", "PBM")
     _add_if_exists(lines, versions, "IMAGE_PMM_CLIENT", "PMM Client")
     _add_if_exists(lines, versions, "IMAGE_LOGCOLLECTOR", "LogCollector")
+    _add_if_exists(lines, versions, "IMAGE_SEARCH", "Percona Search")
+    _add_if_exists(lines, versions, "IMAGE_CLUSTERSYNC", "ClusterSync")
     _add_cert_manager(lines, versions)
     return lines
 
