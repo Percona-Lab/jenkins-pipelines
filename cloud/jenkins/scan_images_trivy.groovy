@@ -218,12 +218,14 @@ PY
     post {
         always {
             script {
-                def summary = generateImageSummary('list-of-images.txt')
+                if (fileExists('list-of-images.txt')) {
+                    def summary = generateImageSummary('list-of-images.txt')
 
-                addSummary(icon: 'symbol-aperture-outline plugin-ionicons-api',
-                    text: "<pre>${summary}</pre>"
-                )
-                writeFile(file: 'image-summary.html', text: summary)
+                    addSummary(icon: 'symbol-aperture-outline plugin-ionicons-api',
+                        text: "<pre>${summary}</pre>"
+                    )
+                    writeFile(file: 'image-summary.html', text: summary)
+                }
             }
         }
         success {
