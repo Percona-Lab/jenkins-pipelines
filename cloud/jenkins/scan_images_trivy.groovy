@@ -34,10 +34,15 @@ void scanImage(String image) {
             IMAGE='${image}'
             IMAGE_ID=\$(echo "\$IMAGE" | sed 's#[/:]#-#g')
             TrivyLog="$WORKSPACE/trivy-\${IMAGE_ID}.xml"
+            ClairBomLog="$WORKSPACE/claircore-bom-\${IMAGE_ID}.txt"
 
             sg docker -c "
                 echo "\$PASS" | docker login -u "\$USER" --password-stdin
                 /usr/local/bin/trivy -q --cache-dir /mnt/jenkins/trivy-${JOB_NAME}/ image --format template --template @/usr/local/bin/contrib/junit.tpl -o \$TrivyLog --timeout 10m0s --ignore-unfixed --exit-code 0 --severity HIGH,CRITICAL \$IMAGE
+                docker pull -q \$IMAGE
+                CID=\\\$(docker create \$IMAGE)
+                docker export \\\$CID | $WORKSPACE/check-claircore-bom -tar -image \$IMAGE -out \$ClairBomLog || true
+                docker rm -f \\\$CID >/dev/null || true
                 docker logout
             "
 
@@ -96,6 +101,22 @@ String getTrivyCveSummary(String reportGlob) {
     return "\n*CVEs found:*\n```\n${table}```\n"
 }
 
+String getClaircoreBomSummary(String reportGlob) {
+    def reports = []
+    findFiles(glob: reportGlob).each { file ->
+        def content = readFile(file.path).trim()
+        if (content) {
+            reports << content
+        }
+    }
+
+    if (reports.isEmpty()) {
+        return ''
+    }
+
+    return "\n*ClairCore SBOM check failures (Red Hat certification blocker):*\n```\n${reports.join('\n')}\n```\n"
+}
+
 pipeline {
     parameters {
         choice(
@@ -136,6 +157,10 @@ IMAGE_MYSQL84=percona/percona-server:8.4.10-10.1''',
                     if ! command -v uv >/dev/null 2>&1; then
                         curl -LsSf https://astral.sh/uv/install.sh | sh
                     fi
+
+                    sg docker -c "
+                        docker run --rm -u \$(id -u):\$(id -g) -e HOME=/tmp -e GOCACHE=/tmp/gocache -e GOPATH=/tmp/gopath -v $WORKSPACE/cloud/scripts/check-claircore-bom:/src -v $WORKSPACE:/out -w /src golang:1.26-alpine sh -c 'CGO_ENABLED=0 go build -o /out/check-claircore-bom .'
+                    "
                 """
             }
         }
@@ -176,12 +201,15 @@ PY
                         echo "Scanning ${image}"
                         scanImage(image)
                     }
+                    if (findFiles(glob: 'claircore-bom-*.txt').length > 0) {
+                        currentBuild.result = 'UNSTABLE'
+                    }
                 }
             }
             post {
                 always {
                     junit allowEmptyResults: true, skipPublishingChecks: true, testResults: "trivy-*.xml"
-                    archiveArtifacts artifacts: "trivy-*.xml", allowEmptyArchive: true
+                    archiveArtifacts artifacts: "trivy-*.xml,claircore-bom-*.txt", allowEmptyArchive: true
                 }
             }
         }
@@ -201,29 +229,33 @@ PY
         success {
             script {
                 def trivySummary = getTrivyCveSummary('trivy-*.xml')
-                if (trivySummary) {
-                    slackSend channel: '#cloud-dev-ci', color: '#F6F930', message: "Image vulnerability scan finished with findings.${trivySummary} Please check the log ${BUILD_URL}"
+                def claircoreSummary = getClaircoreBomSummary('claircore-bom-*.txt')
+                def findings = "${trivySummary}${claircoreSummary}"
+                if (findings) {
+                    slackSend channel: '#cloud-dev-ci', color: '#F6F930', message: "Image vulnerability scan finished with findings.${findings} Please check the log ${BUILD_URL}"
                 } else {
-                    slackSend channel: '#cloud-dev-ci', color: '#00FF00', message: "Image vulnerability scan finished, no HIGH/CRITICAL CVEs found. ${BUILD_URL}"
+                    slackSend channel: '#cloud-dev-ci', color: '#00FF00', message: "Image vulnerability scan finished, no HIGH/CRITICAL CVEs or ClairCore SBOM issues found. ${BUILD_URL}"
                 }
             }
         }
         unstable {
             script {
                 def trivySummary = getTrivyCveSummary('trivy-*.xml')
-                slackSend channel: '#cloud-dev-ci', color: '#F6F930', message: "Image vulnerability scan unstable.${trivySummary} Please check the log ${BUILD_URL}"
+                def claircoreSummary = getClaircoreBomSummary('claircore-bom-*.txt')
+                slackSend channel: '#cloud-dev-ci', color: '#F6F930', message: "Image vulnerability scan unstable.${trivySummary}${claircoreSummary} Please check the log ${BUILD_URL}"
             }
         }
         failure {
             script {
                 def trivySummary = getTrivyCveSummary('trivy-*.xml')
-                slackSend channel: '#cloud-dev-ci', color: '#FF0000', message: "Image vulnerability scan failed.${trivySummary} Please check the log ${BUILD_URL}"
+                def claircoreSummary = getClaircoreBomSummary('claircore-bom-*.txt')
+                slackSend channel: '#cloud-dev-ci', color: '#FF0000', message: "Image vulnerability scan failed.${trivySummary}${claircoreSummary} Please check the log ${BUILD_URL}"
             }
         }
         cleanup {
             sh '''
                 docker logout || true
-                sudo docker rmi -f \$(sudo docker images -q) || true
+                sudo docker rmi -f $(sudo docker images -q) || true
             '''
             deleteDir()
         }

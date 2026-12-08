@@ -640,6 +640,27 @@ def _standard_platform_cells(
     return cells
 
 
+def _mongodb_arm_cells(
+    k8s_platforms: dict[str, dict[str, str]],
+    db_versions: list[str],
+) -> list[dict]:
+    gke_info = k8s_platforms.get("GKE", {})
+    k8s_actual = gke_info.get("max")
+    if k8s_actual is None:
+        return []
+    return [
+        {
+            "platform": "GKE",
+            "k8s_version": "max",
+            "k8s_version_actual": k8s_actual,
+            "architecture": "arm64",
+            "pillar_version": db_ver,
+            "cluster_wide": "YES",
+        }
+        for db_ver in db_versions
+    ]
+
+
 def generate_test_plan(versions_file: str, primary_platform: str = "GKE") -> list[dict]:
     versions = parse_versions_file(versions_file)
     db_type = detect_db_type(versions)
@@ -672,13 +693,15 @@ def generate_test_plan(versions_file: str, primary_platform: str = "GKE") -> lis
                 platform, k8s_info, db_versions, latest, primary_platform
             )
         )
+    if db_type == "MONGOD":
+        cells.extend(_mongodb_arm_cells(k8s_platforms, db_versions))
     return cells
 
 
 def generate_markdown_table(test_plan: list[dict]) -> str:
     lines = [
-        "| Platform | K8s Version | Pillar Version | UBI | CW | Failed Tests | Done |",
-        "|----------|-------------|----------------|-----|----|--------------|----|",
+        "| Platform | K8s Version | Arch | Pillar Version | UBI | CW | Failed Tests | Done |",
+        "|----------|-------------|------|----------------|-----|----|--------------|----|",
     ]
 
     sorted_plan = sorted(
@@ -686,16 +709,18 @@ def generate_markdown_table(test_plan: list[dict]) -> str:
         key=lambda x: (
             x["platform"],
             x["k8s_version_actual"],
+            x.get("architecture", "amd64"),
             x["pillar_version"],
             x.get("ubi_version", ""),
         ),
     )
 
     for t in sorted_plan:
+        arch = t.get("architecture", "amd64")
         cw = "Yes" if t["cluster_wide"] == "YES" else "No"
         ubi = t.get("ubi_version", "")
         lines.append(
-            f"| {t['platform']} | {t['k8s_version_actual']} | {t['pillar_version']} | {ubi} | {cw} |  |  |"
+            f"| {t['platform']} | {t['k8s_version_actual']} | {arch} | {t['pillar_version']} | {ubi} | {cw} |  |  |"
         )
 
     return "\n".join(lines)
