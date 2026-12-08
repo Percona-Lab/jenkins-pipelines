@@ -1,5 +1,12 @@
 pipeline_timeout = 10
 
+// cyclonedx-cli is pinned to a release and checked against its SHA256 before it
+// is installed, so a replaced release asset cannot run on the agent.
+// Keep in sync with vars/runSbomChecks.groovy.
+CDX_VERSION      = 'v0.33.1'
+CDX_SHA256_X64   = 'bfc8b2538da86fe239bc53658bbb63c1c8c510a293c1e6891aa5bea5d3c58746'
+CDX_SHA256_ARM64 = 'b2e9fdf9665ef49868a2ec012171c6e785dcd69745bc5869e53e4f4bfb096a5f'
+
 pipeline {
     agent { label 'docker' }
     parameters {
@@ -24,6 +31,18 @@ pipeline {
             description: 'Package Testing Repository Branch',
             name: 'PACKAGE_TESTING_REPO_BRANCH',
             trim: true)
+        choice(
+            choices: ['warn', 'enforce', 'off'],
+            description: 'PXB SBOM verification. warn: validate the SBOM files when the image ships them, skip when it does not (PXB images do not ship them yet). enforce: require them. off: skip entirely.',
+            name: 'SBOM_CHECK_MODE')
+        choice(
+            choices: ['warn', 'enforce', 'off'],
+            description: 'Vulnerability scanning of the SBOM. Gated separately so a new upstream CVE in a vendored library does not fail the docker tests.',
+            name: 'SBOM_VULN_MODE')
+        booleanParam(
+            defaultValue: true,
+            description: 'Run the SBOM schema validation and vulnerability scan on this agent. When on, a missing or unusable trivy/cyclonedx-cli FAILS the test rather than skipping it.',
+            name: 'SBOM_EXTERNAL_TOOLS')
     }
     options {
         skipDefaultCheckout()
@@ -244,12 +263,52 @@ pipeline {
                                     sudo docker run --rm --entrypoint xbcloud    \${PXB_DOCKER_ACC}/percona-xtrabackup:\${PXB_VERSION} --version
                                     sudo docker run --rm --entrypoint xbcrypt    \${PXB_DOCKER_ACC}/percona-xtrabackup:\${PXB_VERSION} --version
                                     sudo docker run --rm --entrypoint xbstream   \${PXB_DOCKER_ACC}/percona-xtrabackup:\${PXB_VERSION} --version
+
+                                    # SBOM checks (docker-image-tests/pxb/tests/test_pxb_sbom.py).
+                                    # trivy is already in /usr/local/bin from the trivy stage above.
+                                    # cyclonedx-cli is arch-specific: copying the x64 asset onto the
+                                    # aarch64 agent gives an Exec format error that surfaces as a
+                                    # confusing pytest failure rather than a clear one.
+                                    ARCH=\$(uname -m)
+                                    case "\$ARCH" in
+                                        aarch64) CDX_ASSET="cyclonedx-linux-arm64"; CDX_SHA256="${CDX_SHA256_ARM64}" ;;
+                                        x86_64)  CDX_ASSET="cyclonedx-linux-x64";   CDX_SHA256="${CDX_SHA256_X64}" ;;
+                                        *) echo "Unsupported architecture for cyclonedx-cli: \$ARCH"; exit 1 ;;
+                                    esac
+                                    if [ "${params.SBOM_EXTERNAL_TOOLS}" = "true" ]; then
+                                        # rm first, and no "|| true": a failed download or
+                                        # checksum must not leave the PREVIOUS build's binary
+                                        # on this persistent agent, or the schema validation
+                                        # would silently run against a stale version. Letting
+                                        # the failure through reports it here rather than later
+                                        # as a confusing "cyclonedx-cli is not installed"
+                                        # pytest failure. The pinned release is downloaded to a
+                                        # temp file and only installed once its SHA256 matches.
+                                        sudo rm -f /usr/local/bin/cyclonedx
+                                        CDX_TMP=\$(mktemp)
+                                        curl -fsSL -o "\$CDX_TMP" \
+                                            https://github.com/CycloneDX/cyclonedx-cli/releases/download/${CDX_VERSION}/\${CDX_ASSET}
+                                        echo "\${CDX_SHA256}  \$CDX_TMP" | sha256sum -c -
+                                        sudo install -m 0755 "\$CDX_TMP" /usr/local/bin/cyclonedx
+                                        rm -f "\$CDX_TMP"
+                                    fi
+                                    export SBOM_CHECK_MODE="${params.SBOM_CHECK_MODE}"
+                                    export SBOM_VULN_MODE="${params.SBOM_VULN_MODE}"
+                                    export SBOM_EXTERNAL_TOOLS="${params.SBOM_EXTERNAL_TOOLS}"
+                                    export SBOM_LICENSE_STRICT="1"
+
                                     ./run.sh
+
+                                    # junit results are labelled with the
+                                    # architecture by run.sh itself, so the
+                                    # labelling ships with
+                                    # PACKAGE_TESTING_REPO_BRANCH rather than
+                                    # waiting on a merge of this file.
                                 """
                             }
                             post {
                                 always {
-                                    junit 'package-testing/docker-image-tests/pxb/report.xml'
+                                    junit testResults: 'package-testing/docker-image-tests/pxb/report.xml', allowEmptyResults: false, keepLongStdio: true
                                 }
                             }
                         }
@@ -343,12 +402,52 @@ pipeline {
                                     sudo docker run --rm --entrypoint xbcloud    \${PXB_DOCKER_ACC}/percona-xtrabackup:\${PXB_VERSION} --version
                                     sudo docker run --rm --entrypoint xbcrypt    \${PXB_DOCKER_ACC}/percona-xtrabackup:\${PXB_VERSION} --version
                                     sudo docker run --rm --entrypoint xbstream   \${PXB_DOCKER_ACC}/percona-xtrabackup:\${PXB_VERSION} --version
+
+                                    # SBOM checks (docker-image-tests/pxb/tests/test_pxb_sbom.py).
+                                    # trivy is already in /usr/local/bin from the trivy stage above.
+                                    # cyclonedx-cli is arch-specific: copying the x64 asset onto the
+                                    # aarch64 agent gives an Exec format error that surfaces as a
+                                    # confusing pytest failure rather than a clear one.
+                                    ARCH=\$(uname -m)
+                                    case "\$ARCH" in
+                                        aarch64) CDX_ASSET="cyclonedx-linux-arm64"; CDX_SHA256="${CDX_SHA256_ARM64}" ;;
+                                        x86_64)  CDX_ASSET="cyclonedx-linux-x64";   CDX_SHA256="${CDX_SHA256_X64}" ;;
+                                        *) echo "Unsupported architecture for cyclonedx-cli: \$ARCH"; exit 1 ;;
+                                    esac
+                                    if [ "${params.SBOM_EXTERNAL_TOOLS}" = "true" ]; then
+                                        # rm first, and no "|| true": a failed download or
+                                        # checksum must not leave the PREVIOUS build's binary
+                                        # on this persistent agent, or the schema validation
+                                        # would silently run against a stale version. Letting
+                                        # the failure through reports it here rather than later
+                                        # as a confusing "cyclonedx-cli is not installed"
+                                        # pytest failure. The pinned release is downloaded to a
+                                        # temp file and only installed once its SHA256 matches.
+                                        sudo rm -f /usr/local/bin/cyclonedx
+                                        CDX_TMP=\$(mktemp)
+                                        curl -fsSL -o "\$CDX_TMP" \
+                                            https://github.com/CycloneDX/cyclonedx-cli/releases/download/${CDX_VERSION}/\${CDX_ASSET}
+                                        echo "\${CDX_SHA256}  \$CDX_TMP" | sha256sum -c -
+                                        sudo install -m 0755 "\$CDX_TMP" /usr/local/bin/cyclonedx
+                                        rm -f "\$CDX_TMP"
+                                    fi
+                                    export SBOM_CHECK_MODE="${params.SBOM_CHECK_MODE}"
+                                    export SBOM_VULN_MODE="${params.SBOM_VULN_MODE}"
+                                    export SBOM_EXTERNAL_TOOLS="${params.SBOM_EXTERNAL_TOOLS}"
+                                    export SBOM_LICENSE_STRICT="1"
+
                                     ./run.sh
+
+                                    # junit results are labelled with the
+                                    # architecture by run.sh itself, so the
+                                    # labelling ships with
+                                    # PACKAGE_TESTING_REPO_BRANCH rather than
+                                    # waiting on a merge of this file.
                                 """
                             }
                             post {
                                 always {
-                                    junit 'package-testing/docker-image-tests/pxb/report.xml'
+                                    junit testResults: 'package-testing/docker-image-tests/pxb/report.xml', allowEmptyResults: false, keepLongStdio: true
                                 }
                             }
                         }

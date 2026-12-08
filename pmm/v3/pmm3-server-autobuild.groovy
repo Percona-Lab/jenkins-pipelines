@@ -9,7 +9,7 @@ pipeline {
     }
     parameters {
         string(
-            defaultValue: 'v3',
+            defaultValue: 'main',
             description: 'Tag/Branch for pmm-submodules repository',
             name: 'GIT_BRANCH')
         choice(
@@ -84,7 +84,7 @@ pipeline {
         }
         stage('Push pmm3 server multi-arch images') {
             steps {
-                withCredentials([usernamePassword(credentialsId: 'hub.docker.com', passwordVariable: 'PASS', usernameVariable: 'USER'), string(credentialsId: 'LAUNCHABLE_TOKEN', variable: 'LAUNCHABLE_TOKEN')]) {
+                withCredentials([usernamePassword(credentialsId: 'hub.docker.com', passwordVariable: 'PASS', usernameVariable: 'USER')]) {
                     sh '''
                         echo "${PASS}" | docker login -u "${USER}" --password-stdin
                         set -o xtrace
@@ -109,10 +109,6 @@ pipeline {
                                 perconalab/pmm-server:${DOCKER_LATEST_TAG}-arm64
                             echo "${DOCKER_LATEST_TAG}" > DOCKER_TAG
                         fi
-
-                        pip3 install --user --upgrade launchable~=1.0 || true
-                        launchable record build --lineage "perconalab/pmm-server:$(cat DOCKER_TAG)" \
-                            --name "$(docker buildx imagetools inspect perconalab/pmm-server:$(cat DOCKER_TAG) --format '{{.Manifest.Digest}}')" || true
                     '''
                 }
                 script {
@@ -124,7 +120,7 @@ pipeline {
         stage('Trigger a devcontainer build') {
             when {
                 // a guard to avoid unnecessary builds
-                expression { params.GIT_BRANCH == "v3" && params.DESTINATION == "experimental" }
+                expression { params.GIT_BRANCH == "main" && params.DESTINATION == "experimental" }
             }
             steps {
                 withCredentials([string(credentialsId: 'GITHUB_API_TOKEN', variable: 'GITHUB_API_TOKEN')]) {
@@ -165,7 +161,7 @@ pipeline {
             script {
                 slackSend botUser: true, channel: '#pmm-notifications', color: '#00FF00', message: "[${JOB_NAME}]: build finished - ${IMAGE}, URL: ${BUILD_URL}"
                 if (params.DESTINATION == "testing") {
-                    currentBuild.description = "RC Build v3, Image:" + env.IMAGE
+                    currentBuild.description = "RC Build PMM 3, Image:" + env.IMAGE
                     slackSend botUser: true, channel: '#pmm-qa', color: '#00FF00', message: "[${JOB_NAME}]: RC build finished - ${IMAGE}, URL: ${BUILD_URL}"
                 }
             }

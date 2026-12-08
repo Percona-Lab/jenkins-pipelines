@@ -78,7 +78,7 @@ pipeline {
                 stash includes: 'apiCommitSha', name: 'apiCommitSha'
                 stash includes: 'pmmQACommitSha', name: 'pmmQACommitSha'
                 stash includes: 'fbCommitSha', name: 'fbCommitSha'
-                slackSend channel: '#pmm-notifications', color: '#0000FF', message: "[${JOB_NAME}]: v3 build started, URL: ${BUILD_URL}"
+                slackSend channel: '#pmm-notifications', color: '#0000FF', message: "[${JOB_NAME}]: PMM 3 build started, URL: ${BUILD_URL}"
             }
         }
         stage('Build client source') {
@@ -227,20 +227,6 @@ pipeline {
         stage('Trigger workflows in GH') {
             steps {
                 script {
-                    withCredentials([string(credentialsId: 'LAUNCHABLE_TOKEN', variable: 'LAUNCHABLE_TOKEN')]) {
-                        unstash 'IMAGE'
-                        env.DOCKER_IMAGE_TAG = sh(returnStdout: true, script: "cat results/docker/TAG").trim()
-                        sh '''
-                            set -o errexit
-                            pip3 install --user --upgrade launchable~=1.0 || true
-                            launchable verify || true
-                            echo "$(git submodule status)" || true
-
-                            export DOCKER_IMAGE_ID=$(docker inspect ${DOCKER_IMAGE_TAG} -f "{{.Id}}") || true
-
-                            launchable record build --name "${DOCKER_IMAGE_ID}" --lineage "${CHANGE_BRANCH}" || true
-                        '''
-                    }
                     withCredentials([string(credentialsId: 'GITHUB_API_TOKEN', variable: 'GITHUB_API_TOKEN')]) {
                         unstash 'IMAGE'
                         unstash 'pmmQABranch'

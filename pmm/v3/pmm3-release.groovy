@@ -3,6 +3,21 @@ library changelog: false, identifier: 'lib@master', retriever: modernSCM([
     remote: 'https://github.com/Percona-Lab/jenkins-pipelines.git'
 ]) _
 
+// <commit>/<build> of the last client autobuild that the RC job published to testing for pmm-VERSION.
+def lastRcClientBuild(String arch) {
+    def found = ''
+    withCredentials([sshUserPrivateKey(credentialsId: 'repo.ci.percona.com', keyFileVariable: 'KEY_PATH', usernameVariable: 'USER')]) {
+        found = sh(returnStdout: true, script: """
+            ssh -o StrictHostKeyChecking=no -i \${KEY_PATH} \${USER}@repo.ci.percona.com 'cd /srv/UPLOAD/testing/pmm3-client-autobuild-${arch}/pmm3/${env.VERSION}/pmm-${env.VERSION} && ls -d */* | sort -t/ -k2,2n | tail -n 1'
+        """).trim()
+    }
+    if (!(found ==~ /[0-9a-f]+\/[0-9]+/)) {
+        error("ERROR: no RC client build for ${arch} in testing/pmm3-client-autobuild-${arch}/pmm3/${env.VERSION}/pmm-${env.VERSION}")
+    }
+    echo "Using the last RC ${arch} client build: ${found}"
+    return found
+}
+
 pipeline {
     agent {
         label 'master'
@@ -11,8 +26,6 @@ pipeline {
     environment {
         CLIENT_IMAGE            = "perconalab/pmm-client:${VERSION}-rc"
         SERVER_IMAGE            = "perconalab/pmm-server:${VERSION}-rc"
-        PATH_TO_CLIENT_AMD64    = "testing/pmm3-client-autobuild-amd/pmm3/${VERSION}/pmm-${VERSION}/${PATH_TO_CLIENT_AMD64}"
-        PATH_TO_CLIENT_ARM64    = "testing/pmm3-client-autobuild-arm/pmm3/${VERSION}/pmm-${VERSION}/${PATH_TO_CLIENT_ARM64}"
     }
 
     parameters {
@@ -20,14 +33,6 @@ pipeline {
             defaultValue: '3.0.0',
             description: 'PMM3 Server version',
             name: 'VERSION')
-        string(
-            defaultValue: '',
-            description: 'Path to amd64 client packages in testing repo. Example: 12aec0c9/3052',
-            name: 'PATH_TO_CLIENT_AMD64')
-        string(
-            defaultValue: '',
-            description: 'Path to arm64 client packages in testing repo. Example: 12aec0c9/3052',
-            name: 'PATH_TO_CLIENT_ARM64')
     }
 
     stages {
@@ -39,10 +44,14 @@ pipeline {
                         color: '#0000FF',
                         message: "[${JOB_NAME}]: PMM ${VERSION} release has started. \nYou can check progress at: ${BUILD_URL}"                    
                     
-                    currentBuild.description = "VERSION: ${VERSION}<br>CLIENT: ${CLIENT_IMAGE}<br>SERVER: ${SERVER_IMAGE}<br>PATH_TO_CLIENT_AMD64: ${PATH_TO_CLIENT_AMD64}<br>PATH_TO_CLIENT_ARM64: ${PATH_TO_CLIENT_ARM64}"
-                    if (!params.PATH_TO_CLIENT_AMD64 || !params.PATH_TO_CLIENT_ARM64) {
-                        error("ERROR: empty parameter(s) PATH_TO_CLIENT_AMD64 or PATH_TO_CLIENT_ARM64")
+                    def amd64 = lastRcClientBuild('amd')
+                    def arm64 = lastRcClientBuild('arm')
+                    if (amd64.tokenize('/')[0] != arm64.tokenize('/')[0]) {
+                        error("ERROR: the last RC amd64 client ${amd64} and arm64 client ${arm64} come from different commits")
                     }
+                    env.PATH_TO_CLIENT_AMD64 = "testing/pmm3-client-autobuild-amd/pmm3/${VERSION}/pmm-${VERSION}/${amd64}"
+                    env.PATH_TO_CLIENT_ARM64 = "testing/pmm3-client-autobuild-arm/pmm3/${VERSION}/pmm-${VERSION}/${arm64}"
+                    currentBuild.description = "VERSION: ${VERSION}<br>CLIENT: ${CLIENT_IMAGE}<br>SERVER: ${SERVER_IMAGE}<br>PATH_TO_CLIENT_AMD64: ${PATH_TO_CLIENT_AMD64}<br>PATH_TO_CLIENT_ARM64: ${PATH_TO_CLIENT_ARM64}"
                 }
                 withCredentials([string(credentialsId: 'SIGN_PASSWORD', variable: 'SIGN_PASSWORD')]) {
                     withCredentials([sshUserPrivateKey(credentialsId: 'repo.ci.percona.com', keyFileVariable: 'KEY_PATH', passphraseVariable: '', usernameVariable: 'USER')]) {
@@ -433,7 +442,18 @@ ENDSSH
                         sha256sum pmm-client-${VERSION}-amd64.docker | tee pmm-client-${VERSION}-amd64.sha256sum
                         sha256sum pmm-client-${VERSION}-arm64.docker | tee pmm-client-${VERSION}-arm64.sha256sum
 
-                        export UPLOAD_HOST=$(dig +short downloads-rsync-endpoint.int.percona.com @10.30.6.12 | tail -1)
+                        # 10.30.6.12 sometimes returns an empty answer to the first lookup
+                        for attempt in 1 2 3 4 5; do
+                            export UPLOAD_HOST=$(dig +short downloads-rsync-endpoint.int.percona.com @10.30.6.12 | tail -1)
+                            if [ -n "$UPLOAD_HOST" ]; then
+                                break
+                            fi
+                            if [ "$attempt" = 5 ]; then
+                                echo "downloads-rsync-endpoint.int.percona.com did not resolve after 5 attempts" >&2
+                                exit 1
+                            fi
+                            sleep $(( attempt * 5 ))
+                        done
 
                         ssh -p 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -i ${KEY_PATH} ${USER}@$UPLOAD_HOST "mkdir -p /data/downloads/pmm3/${VERSION}/docker"
 

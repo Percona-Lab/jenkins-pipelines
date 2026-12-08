@@ -87,7 +87,7 @@ pipeline {
                                 " 2>&1 | tee build.log
 
                                 if [[ -f \$(ls pxb/sources/pxb80/results/*.tar.gz | head -1) ]]; then
-                                    until aws s3 cp --no-progress --acl public-read pxb/sources/pxb80/results/*.tar.gz s3://pxb-build-cache/${BUILD_TAG}/pxb80.tar.gz; do
+                                    until aws s3 cp --no-progress pxb/sources/pxb80/results/*.tar.gz s3://pxb-build-cache/${BUILD_TAG}/pxb80.tar.gz; do
                                         sleep 5
                                     done
                                 else
