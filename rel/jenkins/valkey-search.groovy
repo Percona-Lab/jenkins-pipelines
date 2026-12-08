@@ -15,13 +15,20 @@ void buildStage(String DOCKER_OS, String STAGE_PARAM) {
         git checkout ${PACKAGING_BRANCH}
         cd ..
         pwd -P
-        ls -laR
         export build_dir=\$(pwd -P)
-        sudo docker run -u root -v \${build_dir}:\${build_dir} ${DOCKER_OS} sh -c "
+        sudo docker run -u root -e VALKEY_REPO_NAME=${VALKEY_SEARCH_REPO} -v \${build_dir}:\${build_dir} ${DOCKER_OS} sh -c "
             set -o xtrace
             cd \${build_dir}
-            bash -x ./valkey-packaging/scripts/valkey_builder.sh --builddir=\${build_dir}/test --search_deps
-            bash -x ./valkey-packaging/scripts/valkey_builder.sh --builddir=\${build_dir}/test --search_repo=${GIT_REPO} --search_branch=${GIT_BRANCH} --search_version=${VALKEY_SEARCH_VERSION} --release=${VALKEY_SEARCH_RELEASE} ${STAGE_PARAM}"
+            # Dependency installation reaches distro mirrors and repo.percona.com;
+            # retry it, and stop here if it still fails instead of failing later.
+            install_deps() { bash -x ./valkey-packaging/scripts/valkey_builder.sh --builddir=\${build_dir}/test --search_deps; }
+            # Drop cached package-manager metadata before a retry: a repo republished
+            # meanwhile leaves the cached checksums stale and every retry fails the same way.
+            clean_pkg_cache() { command -v dnf >/dev/null && dnf clean all; command -v yum >/dev/null && yum clean all; command -v apt-get >/dev/null && apt-get clean; true; }
+            install_deps || { echo 'Dependency installation failed, retry 1/2 in 60s'; clean_pkg_cache; sleep 60; install_deps; } || \\
+                { echo 'Dependency installation failed, retry 2/2 in 120s'; clean_pkg_cache; sleep 120; install_deps; } || \\
+                { echo 'ERROR: dependency installation failed after 3 attempts'; exit 1; }
+            bash ./valkey-packaging/scripts/valkey_builder.sh --builddir=\${build_dir}/test --search_repo=${GIT_REPO} --search_branch=${GIT_BRANCH} --search_version=${VALKEY_SEARCH_VERSION} --release=${VALKEY_SEARCH_RELEASE} ${STAGE_PARAM}"
     """
 }
 
@@ -38,6 +45,7 @@ pipeline {
         label params.CLOUD == 'Hetzner' ? 'docker-x64-min' : 'micro-amazon'
     }
     parameters {
+        booleanParam(defaultValue: true, description: 'Allow publishing a version-release that is already in the repo (the default). Uncheck to stop the build when the version-release is already published.', name: 'ALLOW_REPUBLISH')
         choice(
              choices: [ 'Hetzner','AWS' ],
              description: 'Cloud infra for build',
@@ -76,12 +84,23 @@ pipeline {
             name: 'COMPONENT')
     }
     options {
+        // Save pipeline state at the end of each stage, not after every step. With
+        // many parallel platform stages the per-step saves overload the controller
+        // ("cannot find current thread in CpsStepContext", ClosedByInterruptException
+        // in saveProgram). A build cut off by a controller restart is rerun instead.
+        durabilityHint('PERFORMANCE_OPTIMIZED')
         skipDefaultCheckout()
         disableConcurrentBuilds()
         buildDiscarder(logRotator(numToKeepStr: '10', artifactNumToKeepStr: '10'))
         timestamps ()
     }
     stages {
+        stage('Pre-flight: release number') {
+            steps {
+                valkeyCheckNotPublished(repo: params.VALKEY_SEARCH_REPO, channel: params.COMPONENT, deb: 'percona-valkey-search', rpm: 'percona-valkey-search',
+                                        version: "${params.VALKEY_SEARCH_VERSION}-${params.VALKEY_SEARCH_RELEASE}", allowRepublish: params.ALLOW_REPUBLISH)
+            }
+        }
         stage('Create valkey-search source tarball') {
             agent {
                 label params.CLOUD == 'Hetzner' ? 'docker-x64-min' : 'docker'
@@ -104,7 +123,7 @@ pipeline {
                 }
                 stash includes: 'uploadPath', name: 'uploadPath'
                 pushArtifactFolder(params.CLOUD, "source_tarball/", AWS_STASH_PATH)
-                uploadTarballfromAWS(params.CLOUD, "source_tarball/", AWS_STASH_PATH, 'source')
+                valkeyUpload { uploadTarballfromAWS(params.CLOUD, "source_tarball/", AWS_STASH_PATH, 'source') }
             }
         }
         stage('Build valkey-search generic source packages') {
@@ -115,11 +134,11 @@ pipeline {
                     }
                     steps {
                         cleanUpWS()
-                        popArtifactFolder(params.CLOUD, "source_tarball/", AWS_STASH_PATH)
+                        valkeyPopArtifactFolder(params.CLOUD, "source_tarball/", AWS_STASH_PATH)
                         buildStage("oraclelinux:8", "--build_search_src_rpm")
 
                         pushArtifactFolder(params.CLOUD, "srpm/", AWS_STASH_PATH)
-                        uploadRPMfromAWS(params.CLOUD, "srpm/", AWS_STASH_PATH)
+                        valkeyUpload { uploadRPMfromAWS(params.CLOUD, "srpm/", AWS_STASH_PATH) }
                     }
                 }
                 stage('Build valkey-search generic source deb') {
@@ -128,10 +147,10 @@ pipeline {
                     }
                     steps {
                         cleanUpWS()
-                        popArtifactFolder(params.CLOUD, "source_tarball/", AWS_STASH_PATH)
+                        valkeyPopArtifactFolder(params.CLOUD, "source_tarball/", AWS_STASH_PATH)
                         buildStage("ubuntu:jammy", "--build_search_src_deb")
                         pushArtifactFolder(params.CLOUD, "source_deb/", AWS_STASH_PATH)
-                        uploadDEBfromAWS(params.CLOUD, "source_deb/", AWS_STASH_PATH)
+                        valkeyUpload { uploadDEBfromAWS(params.CLOUD, "source_deb/", AWS_STASH_PATH) }
                     }
                 }
             }  //parallel
@@ -144,11 +163,11 @@ pipeline {
                     }
                     steps {
                         cleanUpWS()
-                        popArtifactFolder(params.CLOUD, "srpm/", AWS_STASH_PATH)
+                        valkeyPopArtifactFolder(params.CLOUD, "srpm/", AWS_STASH_PATH)
                         buildStage("oraclelinux:8", "--build_search_rpm")
 
                         pushArtifactFolder(params.CLOUD, "rpm/", AWS_STASH_PATH)
-                        uploadRPMfromAWS(params.CLOUD, "rpm/", AWS_STASH_PATH)
+                        valkeyUpload { uploadRPMfromAWS(params.CLOUD, "rpm/", AWS_STASH_PATH) }
                     }
                 }
                 stage('Oracle Linux 8 ARM') {
@@ -157,11 +176,11 @@ pipeline {
                     }
                     steps {
                         cleanUpWS()
-                        popArtifactFolder(params.CLOUD, "srpm/", AWS_STASH_PATH)
+                        valkeyPopArtifactFolder(params.CLOUD, "srpm/", AWS_STASH_PATH)
                         buildStage("oraclelinux:8", "--build_search_rpm")
 
                         pushArtifactFolder(params.CLOUD, "rpm/", AWS_STASH_PATH)
-                        uploadRPMfromAWS(params.CLOUD, "rpm/", AWS_STASH_PATH)
+                        valkeyUpload { uploadRPMfromAWS(params.CLOUD, "rpm/", AWS_STASH_PATH) }
                     }
                 }
                 stage('Oracle Linux 9') {
@@ -170,11 +189,11 @@ pipeline {
                     }
                     steps {
                         cleanUpWS()
-                        popArtifactFolder(params.CLOUD, "srpm/", AWS_STASH_PATH)
+                        valkeyPopArtifactFolder(params.CLOUD, "srpm/", AWS_STASH_PATH)
                         buildStage("oraclelinux:9", "--build_search_rpm")
 
                         pushArtifactFolder(params.CLOUD, "rpm/", AWS_STASH_PATH)
-                        uploadRPMfromAWS(params.CLOUD, "rpm/", AWS_STASH_PATH)
+                        valkeyUpload { uploadRPMfromAWS(params.CLOUD, "rpm/", AWS_STASH_PATH) }
                     }
                 }
                 stage('Oracle Linux 9 ARM') {
@@ -183,11 +202,11 @@ pipeline {
                     }
                     steps {
                         cleanUpWS()
-                        popArtifactFolder(params.CLOUD, "srpm/", AWS_STASH_PATH)
+                        valkeyPopArtifactFolder(params.CLOUD, "srpm/", AWS_STASH_PATH)
                         buildStage("oraclelinux:9", "--build_search_rpm")
 
                         pushArtifactFolder(params.CLOUD, "rpm/", AWS_STASH_PATH)
-                        uploadRPMfromAWS(params.CLOUD, "rpm/", AWS_STASH_PATH)
+                        valkeyUpload { uploadRPMfromAWS(params.CLOUD, "rpm/", AWS_STASH_PATH) }
                     }
                 }
                 stage('Oracle Linux 10') {
@@ -196,11 +215,11 @@ pipeline {
                     }
                     steps {
                         cleanUpWS()
-                        popArtifactFolder(params.CLOUD, "srpm/", AWS_STASH_PATH)
+                        valkeyPopArtifactFolder(params.CLOUD, "srpm/", AWS_STASH_PATH)
                         buildStage("oraclelinux:10", "--build_search_rpm")
 
                         pushArtifactFolder(params.CLOUD, "rpm/", AWS_STASH_PATH)
-                        uploadRPMfromAWS(params.CLOUD, "rpm/", AWS_STASH_PATH)
+                        valkeyUpload { uploadRPMfromAWS(params.CLOUD, "rpm/", AWS_STASH_PATH) }
                     }
                 }
                 stage('Oracle Linux 10 ARM') {
@@ -209,11 +228,11 @@ pipeline {
                     }
                     steps {
                         cleanUpWS()
-                        popArtifactFolder(params.CLOUD, "srpm/", AWS_STASH_PATH)
+                        valkeyPopArtifactFolder(params.CLOUD, "srpm/", AWS_STASH_PATH)
                         buildStage("oraclelinux:10", "--build_search_rpm")
 
                         pushArtifactFolder(params.CLOUD, "rpm/", AWS_STASH_PATH)
-                        uploadRPMfromAWS(params.CLOUD, "rpm/", AWS_STASH_PATH)
+                        valkeyUpload { uploadRPMfromAWS(params.CLOUD, "rpm/", AWS_STASH_PATH) }
                     }
                 }
                 stage('Amazon Linux 2023') {
@@ -222,11 +241,11 @@ pipeline {
                     }
                     steps {
                         cleanUpWS()
-                        popArtifactFolder(params.CLOUD, "srpm/", AWS_STASH_PATH)
+                        valkeyPopArtifactFolder(params.CLOUD, "srpm/", AWS_STASH_PATH)
                         buildStage("amazonlinux:2023", "--build_search_rpm")
 
                         pushArtifactFolder(params.CLOUD, "rpm/", AWS_STASH_PATH)
-                        uploadRPMfromAWS(params.CLOUD, "rpm/", AWS_STASH_PATH)
+                        valkeyUpload { uploadRPMfromAWS(params.CLOUD, "rpm/", AWS_STASH_PATH) }
                     }
                 }
                 stage('Amazon Linux 2023 ARM') {
@@ -235,11 +254,11 @@ pipeline {
                     }
                     steps {
                         cleanUpWS()
-                        popArtifactFolder(params.CLOUD, "srpm/", AWS_STASH_PATH)
+                        valkeyPopArtifactFolder(params.CLOUD, "srpm/", AWS_STASH_PATH)
                         buildStage("amazonlinux:2023", "--build_search_rpm")
 
                         pushArtifactFolder(params.CLOUD, "rpm/", AWS_STASH_PATH)
-                        uploadRPMfromAWS(params.CLOUD, "rpm/", AWS_STASH_PATH)
+                        valkeyUpload { uploadRPMfromAWS(params.CLOUD, "rpm/", AWS_STASH_PATH) }
                     }
                 }
                 stage('Ubuntu Jammy(22.04)') {
@@ -248,11 +267,11 @@ pipeline {
                     }
                     steps {
                         cleanUpWS()
-                        popArtifactFolder(params.CLOUD, "source_deb/", AWS_STASH_PATH)
+                        valkeyPopArtifactFolder(params.CLOUD, "source_deb/", AWS_STASH_PATH)
                         buildStage("ubuntu:jammy", "--build_search_deb")
 
                         pushArtifactFolder(params.CLOUD, "deb/", AWS_STASH_PATH)
-                        uploadDEBfromAWS(params.CLOUD, "deb/", AWS_STASH_PATH)
+                        valkeyUpload { uploadDEBfromAWS(params.CLOUD, "deb/", AWS_STASH_PATH) }
                     }
                 }
                 stage('Ubuntu Jammy(22.04) ARM') {
@@ -261,11 +280,11 @@ pipeline {
                     }
                     steps {
                         cleanUpWS()
-                        popArtifactFolder(params.CLOUD, "source_deb/", AWS_STASH_PATH)
+                        valkeyPopArtifactFolder(params.CLOUD, "source_deb/", AWS_STASH_PATH)
                         buildStage("ubuntu:jammy", "--build_search_deb")
 
                         pushArtifactFolder(params.CLOUD, "deb/", AWS_STASH_PATH)
-                        uploadDEBfromAWS(params.CLOUD, "deb/", AWS_STASH_PATH)
+                        valkeyUpload { uploadDEBfromAWS(params.CLOUD, "deb/", AWS_STASH_PATH) }
                     }
                 }
                 stage('Ubuntu Noble(24.04)') {
@@ -274,11 +293,11 @@ pipeline {
                     }
                     steps {
                         cleanUpWS()
-                        popArtifactFolder(params.CLOUD, "source_deb/", AWS_STASH_PATH)
+                        valkeyPopArtifactFolder(params.CLOUD, "source_deb/", AWS_STASH_PATH)
                         buildStage("ubuntu:noble", "--build_search_deb")
 
                         pushArtifactFolder(params.CLOUD, "deb/", AWS_STASH_PATH)
-                        uploadDEBfromAWS(params.CLOUD, "deb/", AWS_STASH_PATH)
+                        valkeyUpload { uploadDEBfromAWS(params.CLOUD, "deb/", AWS_STASH_PATH) }
                     }
                 }
                 stage('Ubuntu Noble(24.04) ARM') {
@@ -287,11 +306,11 @@ pipeline {
                     }
                     steps {
                         cleanUpWS()
-                        popArtifactFolder(params.CLOUD, "source_deb/", AWS_STASH_PATH)
+                        valkeyPopArtifactFolder(params.CLOUD, "source_deb/", AWS_STASH_PATH)
                         buildStage("ubuntu:noble", "--build_search_deb")
 
                         pushArtifactFolder(params.CLOUD, "deb/", AWS_STASH_PATH)
-                        uploadDEBfromAWS(params.CLOUD, "deb/", AWS_STASH_PATH)
+                        valkeyUpload { uploadDEBfromAWS(params.CLOUD, "deb/", AWS_STASH_PATH) }
                     }
                 }
                 stage('Ubuntu Resolute(26.04)') {
@@ -300,11 +319,11 @@ pipeline {
                     }
                     steps {
                         cleanUpWS()
-                        popArtifactFolder(params.CLOUD, "source_deb/", AWS_STASH_PATH)
+                        valkeyPopArtifactFolder(params.CLOUD, "source_deb/", AWS_STASH_PATH)
                         buildStage("ubuntu:resolute-20260627", "--build_search_deb")
 
                         pushArtifactFolder(params.CLOUD, "deb/", AWS_STASH_PATH)
-                        uploadDEBfromAWS(params.CLOUD, "deb/", AWS_STASH_PATH)
+                        valkeyUpload { uploadDEBfromAWS(params.CLOUD, "deb/", AWS_STASH_PATH) }
                     }
                 }
                 stage('Ubuntu Resolute(26.04) ARM') {
@@ -313,11 +332,11 @@ pipeline {
                     }
                     steps {
                         cleanUpWS()
-                        popArtifactFolder(params.CLOUD, "source_deb/", AWS_STASH_PATH)
+                        valkeyPopArtifactFolder(params.CLOUD, "source_deb/", AWS_STASH_PATH)
                         buildStage("ubuntu:resolute-20260627", "--build_search_deb")
 
                         pushArtifactFolder(params.CLOUD, "deb/", AWS_STASH_PATH)
-                        uploadDEBfromAWS(params.CLOUD, "deb/", AWS_STASH_PATH)
+                        valkeyUpload { uploadDEBfromAWS(params.CLOUD, "deb/", AWS_STASH_PATH) }
                     }
                 }
                 // NOTE: Debian Bullseye (11) is not built here. valkey-search
@@ -332,11 +351,11 @@ pipeline {
                     }
                     steps {
                         cleanUpWS()
-                        popArtifactFolder(params.CLOUD, "source_deb/", AWS_STASH_PATH)
+                        valkeyPopArtifactFolder(params.CLOUD, "source_deb/", AWS_STASH_PATH)
                         buildStage("debian:bookworm", "--build_search_deb")
 
                         pushArtifactFolder(params.CLOUD, "deb/", AWS_STASH_PATH)
-                        uploadDEBfromAWS(params.CLOUD, "deb/", AWS_STASH_PATH)
+                        valkeyUpload { uploadDEBfromAWS(params.CLOUD, "deb/", AWS_STASH_PATH) }
                     }
                 }
                 stage('Debian Bookworm(12) ARM') {
@@ -345,11 +364,11 @@ pipeline {
                     }
                     steps {
                         cleanUpWS()
-                        popArtifactFolder(params.CLOUD, "source_deb/", AWS_STASH_PATH)
+                        valkeyPopArtifactFolder(params.CLOUD, "source_deb/", AWS_STASH_PATH)
                         buildStage("debian:bookworm", "--build_search_deb")
 
                         pushArtifactFolder(params.CLOUD, "deb/", AWS_STASH_PATH)
-                        uploadDEBfromAWS(params.CLOUD, "deb/", AWS_STASH_PATH)
+                        valkeyUpload { uploadDEBfromAWS(params.CLOUD, "deb/", AWS_STASH_PATH) }
                     }
                 }
                 stage('Debian Trixie(13)') {
@@ -358,11 +377,11 @@ pipeline {
                     }
                     steps {
                         cleanUpWS()
-                        popArtifactFolder(params.CLOUD, "source_deb/", AWS_STASH_PATH)
+                        valkeyPopArtifactFolder(params.CLOUD, "source_deb/", AWS_STASH_PATH)
                         buildStage("debian:trixie", "--build_search_deb")
 
                         pushArtifactFolder(params.CLOUD, "deb/", AWS_STASH_PATH)
-                        uploadDEBfromAWS(params.CLOUD, "deb/", AWS_STASH_PATH)
+                        valkeyUpload { uploadDEBfromAWS(params.CLOUD, "deb/", AWS_STASH_PATH) }
                     }
                 }
                 stage('Debian Trixie(13) ARM') {
@@ -371,11 +390,11 @@ pipeline {
                     }
                     steps {
                         cleanUpWS()
-                        popArtifactFolder(params.CLOUD, "source_deb/", AWS_STASH_PATH)
+                        valkeyPopArtifactFolder(params.CLOUD, "source_deb/", AWS_STASH_PATH)
                         buildStage("debian:trixie", "--build_search_deb")
 
                         pushArtifactFolder(params.CLOUD, "deb/", AWS_STASH_PATH)
-                        uploadDEBfromAWS(params.CLOUD, "deb/", AWS_STASH_PATH)
+                        valkeyUpload { uploadDEBfromAWS(params.CLOUD, "deb/", AWS_STASH_PATH) }
                     }
                 }
             }
@@ -390,7 +409,7 @@ pipeline {
         stage('Push to public repository') {
             steps {
                 // sync packages
-                sync2ProdAutoBuild(params.CLOUD, VALKEY_SEARCH_REPO, COMPONENT, true)
+                valkeyPublish(params.CLOUD, VALKEY_SEARCH_REPO, COMPONENT, params.ALLOW_REPUBLISH ? true : false)
             }
         }
     }

@@ -100,6 +100,7 @@ ReposPathMap = [
     'HLL':                  "${GitHubURL}/citusdata/postgresql-hll",
     'Unit':                 "${GitHubURL}/df7cb/postgresql-unit",
     'IP4R':                 "${GitHubURL}/RhodiumToad/ip4r",
+    'CredCheck':            "${GitHubURL}/HexaCluster/credcheck",
     'PostgreSQL-Common':    "https://salsa.debian.org/postgresql/postgresql-common",
     'PostgreSQL':           "${GitHubURL}/postgres/postgres",
     'PostgreSQL-Percona':   "${GitHubURL}/percona/postgres"
@@ -154,6 +155,7 @@ ReposSlackMap = [
     'HLL':                  "#postgresql-build",
     'Unit':                 "#postgresql-build",
     'IP4R':                 "#postgresql-build",
+    'CredCheck':            "#postgresql-build",
     'PostgreSQL-Common':    "#postgresql-build",
     'PostgreSQL':           "#postgresql-build",
     'PostgreSQL-Percona':   "#postgresql-build",

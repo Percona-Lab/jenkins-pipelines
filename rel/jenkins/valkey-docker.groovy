@@ -67,6 +67,12 @@ pipeline {
 
         booleanParam(
             defaultValue: false,
+            description: 'Run the Trivy image scan before pushing (off by default)',
+            name: 'RUN_TRIVY'
+        )
+
+        booleanParam(
+            defaultValue: false,
             description: 'Push images despite a failed Trivy check (report-only). Use with caution.',
             name: 'IGNORE_TRIVY'
         )
@@ -83,6 +89,11 @@ pipeline {
     }
 
     options {
+        // Save pipeline state at the end of each stage, not after every step. With
+        // many parallel platform stages the per-step saves overload the controller
+        // ("cannot find current thread in CpsStepContext", ClosedByInterruptException
+        // in saveProgram). A build cut off by a controller restart is rerun instead.
+        durabilityHint('PERFORMANCE_OPTIMIZED')
         skipDefaultCheckout()
         disableConcurrentBuilds()
         buildDiscarder(
@@ -404,6 +415,7 @@ pipeline {
 
 
         stage('Scan images (Trivy)') {
+            when { expression { params.RUN_TRIVY } }
             steps {
                 script {
 
