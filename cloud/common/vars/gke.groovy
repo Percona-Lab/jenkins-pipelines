@@ -76,7 +76,6 @@ void createCluster(Map clusterCfg, Map libraries) {
                             --release-channel $GKE_RELEASE_CHANNEL \\
                             --zone $GKE_REGION \\
                             --cluster-version $PLATFORM_VER \\
-                            --preemptible \\
                             --disk-size 30 \\
                             --machine-type $MACHINE_TYPE \\
                             --num-nodes=3 \\
