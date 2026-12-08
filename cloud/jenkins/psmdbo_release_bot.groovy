@@ -26,6 +26,7 @@ pipeline {
         string(name: 'SINCE', defaultValue: '', description: 'Ignore builds started before this UTC date, e.g. 2026-11-20. Empty: all builds of the release branch.')
         string(name: 'BOT_BRANCH', defaultValue: 'main', description: 'Branch of Percona-Lab/operator-release-bot to run, e.g. to check a bot fix before merging it. The timer always uses main.')
         string(name: 'MAINTAINERS', defaultValue: 'jvpasinatto,eleo007,valmiranogueira', description: 'GitHub logins allowed /accept-failure and /count-run besides repo maintainers.')
+        string(name: 'MIRROR', defaultValue: 'percona/percona-server-mongodb-operator', description: 'Repo of the public release issue (statuses and images only, edited once a day). Empty turns it off. Rehearsals are never mirrored in auto mode.')
         booleanParam(name: 'DRY_RUN', defaultValue: false, description: 'Read only: no GitHub writes, no builds started.')
     }
     stages {
@@ -56,6 +57,7 @@ pipeline {
                             --state-root .state --maintainers "$MAINTAINERS"
                         if [ -n "$BRANCH" ]; then set -- "$@" --branch "$BRANCH"; fi
                         if [ -n "$SINCE" ]; then set -- "$@" --since "$SINCE"; fi
+                        if [ -n "$MIRROR" ]; then set -- "$@" --mirror "$MIRROR"; fi
                         if [ "$DRY_RUN" != true ]; then set -- "$@" --apply --trigger; fi
 
                         docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp \
