@@ -34,7 +34,8 @@ pipeline {
         string(name: 'IMAGE_PMM_CLIENT', defaultValue: '', description: 'ex: perconalab/pmm-client:3-dev-latest')
         string(name: 'IMAGE_PMM_SERVER', defaultValue: '', description: 'ex: perconalab/pmm-server:3-dev-latest')
         string(name: 'IMAGE_LOGCOLLECTOR', defaultValue: '', description: 'ex: perconalab/fluentbit:main-logcollector')
-        string(name: 'IMAGE_SEARCH', defaultValue: '', description: 'ex: perconalab/percona-server-mongodb-operator:main-mongot')
+        string(name: 'IMAGE_SEARCH', defaultValue: '', description: 'ex: perconalab/percona-search-mongodb:1.70.1-1')
+        string(name: 'IMAGE_CLUSTERSYNC', defaultValue: '', description: 'ex: perconalab/percona-clustersync-mongodb:latest')
         choice(name: 'DEBUG_TESTS', choices: ['NO', 'YES'], description: 'Run tests with debug')
         choice(name: 'JENKINS_AGENT', choices: ['Hetzner', 'AWS'], description: 'Cloud infra for build')
     }
@@ -116,7 +117,8 @@ pipeline {
                             IMAGE_PMM_CLIENT  : IMAGE_PMM_CLIENT,
                             IMAGE_PMM_SERVER  : IMAGE_PMM_SERVER,
                             IMAGE_LOGCOLLECTOR: IMAGE_LOGCOLLECTOR,
-                            IMAGE_SEARCH      : IMAGE_SEARCH
+                            IMAGE_SEARCH      : IMAGE_SEARCH,
+                            IMAGE_CLUSTERSYNC : IMAGE_CLUSTERSYNC
                         ]
                     ])
 

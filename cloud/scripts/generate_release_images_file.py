@@ -328,6 +328,8 @@ def get_image_tasks(op):
             "backup": (D, "percona/percona-backup-mongodb", "2"),
             "logcollector": (D, "percona/fluentbit"),
             "pmm3": (D, "percona/pmm-client", "3"),
+            "search": (D, "percona/percona-search-mongodb"),
+            "clustersync": (D, "percona/percona-clustersync-mongodb"),
         },
         "pxc": {
             "8.4": (D, "percona/percona-xtradb-cluster", "8.4"),
@@ -413,6 +415,8 @@ def build_standard_image_lines(op, operator_version, versions, pmm3):
             ("PMM_CLIENT", "pmm-client", pmm3),
             ("PMM_SERVER", "pmm-server", pmm3),
             ("LOGCOLLECTOR", "fluentbit", versions.get("logcollector")),
+            ("SEARCH", "percona-search-mongodb", versions.get("search")),
+            ("CLUSTERSYNC", "percona-clustersync-mongodb", versions.get("clustersync")),
         ],
         "pxc": [
             ("OPERATOR", "percona-xtradb-cluster-operator", operator_version),

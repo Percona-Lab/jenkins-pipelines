@@ -30,19 +30,34 @@ List<String> parseImages(String rawInput) {
 
 void scanImage(String image) {
     withCredentials([usernamePassword(credentialsId: 'hub.docker.com', passwordVariable: 'PASS', usernameVariable: 'USER')]) {
-        sh """
-            IMAGE='${image}'
-            IMAGE_ID=\$(echo "\$IMAGE" | sed 's#[/:]#-#g')
-            TrivyLog="$WORKSPACE/trivy-\${IMAGE_ID}.xml"
+        withEnv(["IMAGE=${image}"]) {
+            sh '''
+                IMAGE_ID=$(echo "$IMAGE" | sed 's#[/:]#-#g')
+                export IMAGE_ID
+                export TrivyLog="$WORKSPACE/trivy-${IMAGE_ID}.xml"
+                export ClairBomLog="$WORKSPACE/claircore-bom-${IMAGE_ID}.txt"
 
-            sg docker -c "
-                echo "\$PASS" | docker login -u "\$USER" --password-stdin
-                /usr/local/bin/trivy -q --cache-dir /mnt/jenkins/trivy-${JOB_NAME}/ image --format template --template @/usr/local/bin/contrib/junit.tpl -o \$TrivyLog --timeout 10m0s --ignore-unfixed --exit-code 0 --severity HIGH,CRITICAL \$IMAGE
-                docker logout
-            "
+                sg docker -c '
+                    set -e
+                    CID=""
+                    cleanup() {
+                        if [ -n "$CID" ]; then
+                            docker rm -f "$CID" >/dev/null 2>&1 || true
+                        fi
+                        docker logout >/dev/null 2>&1 || true
+                    }
+                    trap cleanup EXIT
 
-            perl -pi -e 's/<testcase classname="/<testcase classname="'"\$IMAGE_ID"' :: /g; s/<testcase name="/<testcase name="'"\$IMAGE_ID"' :: /g' "\$TrivyLog"
-        """
+                    echo "$PASS" | docker login -u "$USER" --password-stdin
+                    /usr/local/bin/trivy -q --cache-dir "/mnt/jenkins/trivy-${JOB_NAME}/" image --format template --template @/usr/local/bin/contrib/junit.tpl -o "$TrivyLog" --timeout 10m0s --ignore-unfixed --exit-code 0 --severity HIGH,CRITICAL "$IMAGE"
+                    docker pull -q "$IMAGE"
+                    CID=$(docker create "$IMAGE" /)
+                    docker export "$CID" | "$WORKSPACE/check-claircore-bom" -tar -image "$IMAGE" -out "$ClairBomLog" || true
+                '
+
+                perl -pi -e 's/<testcase classname="/<testcase classname="'"$IMAGE_ID"' :: /g; s/<testcase name="/<testcase name="'"$IMAGE_ID"' :: /g' "$TrivyLog"
+            '''
+        }
     }
 }
 
@@ -96,6 +111,22 @@ String getTrivyCveSummary(String reportGlob) {
     return "\n*CVEs found:*\n```\n${table}```\n"
 }
 
+String getClaircoreBomSummary(String reportGlob) {
+    def reports = []
+    findFiles(glob: reportGlob).each { file ->
+        def content = readFile(file.path).trim()
+        if (content) {
+            reports << content
+        }
+    }
+
+    if (reports.isEmpty()) {
+        return ''
+    }
+
+    return "\n*ClairCore SBOM check failures (Red Hat certification blocker):*\n```\n${reports.join('\n')}\n```\n"
+}
+
 pipeline {
     parameters {
         choice(
@@ -124,7 +155,7 @@ IMAGE_MYSQL84=percona/percona-server:8.4.10-10.1''',
     stages {
         stage('Prepare') {
             steps {
-                git branch: 'master', url: 'https://github.com/Percona-Lab/jenkins-pipelines'
+                checkout scm
                 sh """
                     TRIVY_CHECKSUM="1816b632dfe529869c740c0913e36bd1629cb7688bd5634f4a858c1d57c88b75"
                     wget https://github.com/aquasecurity/trivy/releases/download/v\${TRIVY_VERSION}/trivy_\${TRIVY_VERSION}_Linux-64bit.tar.gz
@@ -137,6 +168,16 @@ IMAGE_MYSQL84=percona/percona-server:8.4.10-10.1''',
                         curl -LsSf https://astral.sh/uv/install.sh | sh
                     fi
                 """
+                withCredentials([usernamePassword(credentialsId: 'hub.docker.com', passwordVariable: 'PASS', usernameVariable: 'USER')]) {
+                    sh '''
+                        sg docker -c '
+                            set -e
+                            trap "docker logout >/dev/null 2>&1 || true" EXIT
+                            echo "$PASS" | docker login -u "$USER" --password-stdin
+                            docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -e GOCACHE=/tmp/gocache -e GOPATH=/tmp/gopath -v "$WORKSPACE/cloud/scripts/check-claircore-bom:/src" -v "$WORKSPACE:/out" -w /src golang:1.26-alpine sh -c "CGO_ENABLED=0 go build -o /out/check-claircore-bom ."
+                        '
+                    '''
+                }
             }
         }
 
@@ -176,12 +217,15 @@ PY
                         echo "Scanning ${image}"
                         scanImage(image)
                     }
+                    if (findFiles(glob: 'claircore-bom-*.txt').length > 0) {
+                        currentBuild.result = 'UNSTABLE'
+                    }
                 }
             }
             post {
                 always {
                     junit allowEmptyResults: true, skipPublishingChecks: true, testResults: "trivy-*.xml"
-                    archiveArtifacts artifacts: "trivy-*.xml", allowEmptyArchive: true
+                    archiveArtifacts artifacts: "trivy-*.xml,claircore-bom-*.txt", allowEmptyArchive: true
                 }
             }
         }
@@ -190,40 +234,46 @@ PY
     post {
         always {
             script {
-                def summary = generateImageSummary('list-of-images.txt')
+                if (fileExists('list-of-images.txt')) {
+                    def summary = generateImageSummary('list-of-images.txt')
 
-                addSummary(icon: 'symbol-aperture-outline plugin-ionicons-api',
-                    text: "<pre>${summary}</pre>"
-                )
-                writeFile(file: 'image-summary.html', text: summary)
+                    addSummary(icon: 'symbol-aperture-outline plugin-ionicons-api',
+                        text: "<pre>${summary}</pre>"
+                    )
+                    writeFile(file: 'image-summary.html', text: summary)
+                }
             }
         }
         success {
             script {
                 def trivySummary = getTrivyCveSummary('trivy-*.xml')
-                if (trivySummary) {
-                    slackSend channel: '#cloud-dev-ci', color: '#F6F930', message: "Image vulnerability scan finished with findings.${trivySummary} Please check the log ${BUILD_URL}"
+                def claircoreSummary = getClaircoreBomSummary('claircore-bom-*.txt')
+                def findings = "${trivySummary}${claircoreSummary}"
+                if (findings) {
+                    slackSend channel: '#cloud-dev-ci', color: '#F6F930', message: "Image vulnerability scan finished with findings.${findings} Please check the log ${BUILD_URL}"
                 } else {
-                    slackSend channel: '#cloud-dev-ci', color: '#00FF00', message: "Image vulnerability scan finished, no HIGH/CRITICAL CVEs found. ${BUILD_URL}"
+                    slackSend channel: '#cloud-dev-ci', color: '#00FF00', message: "Image vulnerability scan finished, no HIGH/CRITICAL CVEs or ClairCore SBOM issues found. ${BUILD_URL}"
                 }
             }
         }
         unstable {
             script {
                 def trivySummary = getTrivyCveSummary('trivy-*.xml')
-                slackSend channel: '#cloud-dev-ci', color: '#F6F930', message: "Image vulnerability scan unstable.${trivySummary} Please check the log ${BUILD_URL}"
+                def claircoreSummary = getClaircoreBomSummary('claircore-bom-*.txt')
+                slackSend channel: '#cloud-dev-ci', color: '#F6F930', message: "Image vulnerability scan unstable.${trivySummary}${claircoreSummary} Please check the log ${BUILD_URL}"
             }
         }
         failure {
             script {
                 def trivySummary = getTrivyCveSummary('trivy-*.xml')
-                slackSend channel: '#cloud-dev-ci', color: '#FF0000', message: "Image vulnerability scan failed.${trivySummary} Please check the log ${BUILD_URL}"
+                def claircoreSummary = getClaircoreBomSummary('claircore-bom-*.txt')
+                slackSend channel: '#cloud-dev-ci', color: '#FF0000', message: "Image vulnerability scan failed.${trivySummary}${claircoreSummary} Please check the log ${BUILD_URL}"
             }
         }
         cleanup {
             sh '''
                 docker logout || true
-                sudo docker rmi -f \$(sudo docker images -q) || true
+                sudo docker rmi -f $(sudo docker images -q) || true
             '''
             deleteDir()
         }
