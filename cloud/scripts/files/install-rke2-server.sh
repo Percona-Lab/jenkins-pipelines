@@ -60,7 +60,7 @@ fi
 sudo mkdir -p /etc/rancher/rke2
 printf '%s\n' "$RKE2_CONFIG" | sudo tee /etc/rancher/rke2/config.yaml >/dev/null
 
-curl -sfL https://get.rke2.io -o /tmp/install-rke2.sh
+curl -sfL --connect-timeout 30 --max-time 120 https://get.rke2.io -o /tmp/install-rke2.sh
 
 if [[ -n "$INSTALL_ENV" ]]; then
   sudo env $INSTALL_ENV sh /tmp/install-rke2.sh

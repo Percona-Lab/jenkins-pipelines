@@ -322,7 +322,7 @@ def run_command(cfg, step, cmd, check=True, env=None, timeout=None, log_output=T
     except subprocess.TimeoutExpired as exc:
         LOGGER.warning("Timeout after %ss: %s", timeout, step)
         if log_output and exc.stdout:
-            log_lines(LOGGER, exc.stdout)
+            log_lines(LOGGER, exc.stdout, default_level=logging.ERROR)
         if log_output and exc.stderr:
             log_lines(
                 LOGGER,
@@ -337,7 +337,11 @@ def run_command(cfg, step, cmd, check=True, env=None, timeout=None, log_output=T
         return proc
 
     if log_output and proc.stdout:
-        log_lines(LOGGER, proc.stdout)
+        log_lines(
+            LOGGER,
+            proc.stdout,
+            default_level=logging.ERROR if proc.returncode else logging.DEBUG,
+        )
     if log_output and proc.stderr:
         log_lines(
             LOGGER,
@@ -375,8 +379,19 @@ def gcloud(cfg, *args):
     return ["gcloud", "--project", cfg["project_id"], *args]
 
 
-def ssh(cfg, host, command, step=None, check=True):
-    opts = ["-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null"]
+def ssh(cfg, host, command, step=None, check=True, timeout=600):
+    opts = [
+        "-o",
+        "StrictHostKeyChecking=no",
+        "-o",
+        "UserKnownHostsFile=/dev/null",
+        "-o",
+        "ConnectTimeout=30",
+        "-o",
+        "ServerAliveInterval=30",
+        "-o",
+        "ServerAliveCountMax=4",
+    ]
     return run_command(
         cfg,
         step or f"SSH {host}",
@@ -396,10 +411,11 @@ def ssh(cfg, host, command, step=None, check=True):
             *opts,
         ),
         check=check,
+        timeout=timeout,
     )
 
 
-def scp(cfg, src, dst, host, step, direction="to"):
+def scp(cfg, src, dst, host, step, direction="to", timeout=120):
     target = f"{cfg['ssh_user']}@{host}"
     remote_arg = f"{target}:{dst}" if direction == "to" else f"{target}:{src}"
     local_arg = src if direction == "to" else dst
@@ -419,6 +435,7 @@ def scp(cfg, src, dst, host, step, direction="to"):
             "--strict-host-key-checking=no",
             "--quiet",
         ),
+        timeout=timeout,
     )
 
 
@@ -442,10 +459,15 @@ def upload_content(cfg, node, filename, content, remote=None):
     return remote
 
 
-def run_remote_script(cfg, node, filename, step, *args, check=True):
+def run_remote_script(cfg, node, filename, step, *args, check=True, timeout=600):
     remote = upload_asset(cfg, node, filename)
     return ssh(
-        cfg, node, f"bash {shlex.quote(remote)} {shell_args(*args)}", step, check=check
+        cfg,
+        node,
+        f"bash {shlex.quote(remote)} {shell_args(*args)}",
+        step,
+        check=check,
+        timeout=timeout,
     )
 
 
@@ -587,7 +609,7 @@ def create_instances(cfg):
 
 def wait_for_ssh(cfg, name):
     for _ in range(60):
-        if ssh(cfg, name, "echo ok", f"Check SSH: {name}", check=False).returncode == 0:
+        if ssh(cfg, name, "echo ok", f"Check SSH: {name}", check=False, timeout=60).returncode == 0:
             LOGGER.success("OK: SSH ready: %s", name)
             return
         time.sleep(10)
@@ -754,6 +776,7 @@ def install_server(cfg):
         install_env(cfg),
         "--remote-kubeconfig",
         REMOTE_KUBECONFIG,
+        timeout=900,
     )
 
 
@@ -800,6 +823,7 @@ def join_worker(cfg, worker):
         firewalld,
         "--install-env",
         install_env(cfg, "agent"),
+        timeout=900,
     )
 
 
