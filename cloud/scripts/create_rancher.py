@@ -415,7 +415,7 @@ def ssh(cfg, host, command, step=None, check=True, timeout=600):
     )
 
 
-def scp(cfg, src, dst, host, step, direction="to", timeout=120):
+def scp(cfg, src, dst, host, step, direction="to", timeout=180):
     target = f"{cfg['ssh_user']}@{host}"
     remote_arg = f"{target}:{dst}" if direction == "to" else f"{target}:{src}"
     local_arg = src if direction == "to" else dst

@@ -44,6 +44,7 @@ if sudo systemctl is-active --quiet rke2-agent; then
   exit 0
 fi
 
+(sudo grep -lE 'CIQ|SIG/Cloud' /etc/yum.repos.d/*.repo 2>/dev/null || true) | xargs -r sudo sed -i 's/^enabled=1/enabled=0/'
 sudo dnf --disablerepo='rancher-rke2*' install -y curl tar wget iptables iscsi-initiator-utils
 sudo systemctl enable --now iscsid || true
 
