@@ -152,7 +152,7 @@ pipeline {
 
         stage('Run Tests') {
             options {
-                timeout(time: 4, unit: 'HOURS')
+                timeout(time: 5, unit: 'HOURS')
             }
             steps {
                 script {
