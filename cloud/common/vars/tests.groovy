@@ -291,6 +291,7 @@ void validateTestVariables(Map testVariables) {
         'numClusters',
         'operator',
         'pillar_version',
+        'placement_all_shared',
         'platform',
         'platform_arch',
         'platform_channel',
@@ -491,7 +492,12 @@ void initTestRun(Map testVariables, Map config) {
     ])
 
     if (testsPerCluster(testVariables) > 1) {
-        def placed = loadTestPlacement(testVariables.tests)
+        // placement_all_shared: every listed test may share a cluster, for operators without
+        // placement tags yet (the PG pilot job). The job must list only tests that are safe to share.
+        def placed = testVariables.placement_all_shared ? testVariables.tests : loadTestPlacement(testVariables.tests)
+        if (testVariables.placement_all_shared) {
+            echo "Placement: all ${testVariables.tests.size()} tests may share a cluster (placement_all_shared)"
+        }
         if (placed == null) {
             // Without the tags, tests that change the CRD, cert-manager or other cluster-wide
             // resources would break the tests next to them: run one test at a time.
