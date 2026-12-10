@@ -370,6 +370,9 @@ properties([
                             else if (product_to_test == "ps_97") {
                                 return ["ps_84"]
                             }
+                            else if (product_to_test == "ps_26") {
+                                return ["ps_97"]
+                            }
                             else {
                                 return ["NA"]
                             }
@@ -427,6 +430,9 @@ properties([
                             }
                             else if (product_to_test == "ps_97") {
                                 return ["ps_97"]
+                            }
+                            else if (product_to_test == "ps_26") {
+                                return ["ps_26"]
                             }
                             else {
                                 return ["NA"]
