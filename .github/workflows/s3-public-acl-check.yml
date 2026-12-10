@@ -1,0 +1,35 @@
+# Fails when pipeline code uploads to S3 with a public ACL.
+# Build caches hold builds of private repositories, so objects stay private
+# and people get an `aws s3 presign` link or the `aws s3 cp` command instead.
+
+name: s3-public-acl-check
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [master]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: s3-public-acl-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: No public S3 ACLs
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check
+        run: |
+          # pmm/ keeps its public client uploads until the PMM bucket has a public prefix
+          if git grep -nE -- "--acl[ =]public-read|x-amz-acl:[[:space:]]*public-read|acl:[[:space:]]*['\"]public-read" -- ':!pmm/' ':!.github/'; then
+            echo "::error::Upload without --acl public-read. Share an aws s3 presign link or the aws s3 cp command instead."
+            exit 1
+          fi
+          echo "No public S3 ACLs outside pmm/"
