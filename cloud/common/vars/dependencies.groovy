@@ -128,13 +128,19 @@ void installKuttl(String version = '0.27.0') {
 
         command -v kubectl-assert >/dev/null || kubectl krew install assert
 
-        dir="\$(mktemp -d)"
-        git clone -q https://github.com/kubernetes-sigs/krew-index.git "\$dir"
-        commit=\$(git -C "\$dir" log -S"v${version}" --format='%H' -- plugins/kuttl.yaml | tail -1)
-        rm -rf "\$dir"
+        # krew skips a plugin that is already installed, whatever its version: a reused agent would
+        # keep an older kuttl. Older kuttl does not wait for the test namespace to be deleted.
+        if ! kubectl kuttl --version 2>/dev/null | grep -q "version ${version}\$"; then
+            kubectl krew uninstall kuttl 2>/dev/null || true
 
-        kubectl krew install --manifest-url "https://raw.githubusercontent.com/kubernetes-sigs/krew-index/\$commit/plugins/kuttl.yaml"
-        kubectl kuttl --version
+            dir="\$(mktemp -d)"
+            git clone -q https://github.com/kubernetes-sigs/krew-index.git "\$dir"
+            commit=\$(git -C "\$dir" log -S"v${version}" --format='%H' -- plugins/kuttl.yaml | tail -1)
+            rm -rf "\$dir"
+
+            kubectl krew install --manifest-url "https://raw.githubusercontent.com/kubernetes-sigs/krew-index/\$commit/plugins/kuttl.yaml"
+        fi
+        kubectl kuttl --version | grep "version ${version}\$" || { echo "kuttl ${version} is required"; exit 1; }
     """
 }
 
