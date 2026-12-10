@@ -263,6 +263,9 @@ void validateTestVariables(Map testVariables) {
     if (testVariables.worker_count != null && platform != 'rancher') {
         error('worker_count is supported only for rancher')
     }
+    if (testVariables.node_count != null && platform != 'aks') {
+        error('node_count is supported only for aks')
+    }
     if (isReleaseRun(testVariables) && !testVariables.release_versions?.toString()?.trim()) {
         error('release_versions is required for release runs')
     }
@@ -288,6 +291,7 @@ void validateTestVariables(Map testVariables) {
         'kubeconfigPath',
         'libraries',
         'machine_type',
+        'node_count',
         'numClusters',
         'operator',
         'pillar_version',
@@ -1486,6 +1490,10 @@ void clusterRunner(String clusterSuffix, Map testVariables) {
     ]
 
     def platform = testVariables.platform.toLowerCase()
+
+    if (platform == 'aks') {
+        clusterCfg.nodeCount = testVariables.node_count ?: 3
+    }
 
     if (platform == 'rancher') {
         clusterCfg.rancherVersion = testVariables.rancher_version
