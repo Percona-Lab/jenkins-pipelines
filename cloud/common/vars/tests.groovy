@@ -972,6 +972,29 @@ void removeCluster(List clusters, String clusterSuffix) {
     }
 }
 
+// CLOUD-1014 pilot: after a failure, print why namespaces are stuck in Terminating (the namespace
+// conditions name the blocking content or finalizers) and the namespaced objects that still carry
+// finalizers. Diagnostics only: never fails the build.
+void dumpTerminatingNamespaces(String kubeconfig) {
+    withEnv(["KUBECONFIG=${kubeconfig}"]) {
+        sh(
+            script: '''
+                set +e
+                for ns in $(kubectl get ns --request-timeout=10s -o jsonpath='{range .items[?(@.status.phase=="Terminating")]}{.metadata.name}{" "}{end}'); do
+                    echo "=== Terminating namespace $ns"
+                    kubectl get ns "$ns" --request-timeout=10s -o json | jq -r '.status.conditions[]? | select(.status=="True") | "\\(.type): \\(.message)"'
+                    for kind in $(kubectl api-resources --verbs=list --namespaced -o name --request-timeout=10s 2>/dev/null); do
+                        kubectl get "$kind" -n "$ns" --request-timeout=10s -o json 2>/dev/null \\
+                            | jq -r --arg kind "$kind" '.items[]? | select((.metadata.finalizers // []) | length > 0) | "\\($kind)/\\(.metadata.name) finalizers=\\(.metadata.finalizers | join(",")) deleting=\\(.metadata.deletionTimestamp // "no")"'
+                    done
+                done
+                exit 0
+            ''',
+            returnStatus: true
+        )
+    }
+}
+
 void runTest(Map testConfig) {
     def testVariables = testConfig.testVariables
     def testId = testConfig.testId
@@ -1054,6 +1077,9 @@ void runTest(Map testConfig) {
 
             if (!timedOut) {
                 echo "The ${testName} test failed with exit code ${exitCode} on attempt ${attempt}/${maxAttempts}"
+            }
+            if (testConfig.sharedClusterKubeconfig) {
+                dumpTerminatingNamespaces(testConfig.sharedClusterKubeconfig)
             }
             try {
                 if (testConfig.sharedClusterKubeconfig) {
