@@ -1214,6 +1214,8 @@ void runTest(Map testConfig) {
     }
 }
 
+// tests_per_cluster as a number of at least 1. The jobs pass the TESTS_PER_CLUSTER choice parameter
+// as it comes, a String.
 Integer testsPerCluster(Map testVariables) {
     def value = (testVariables.tests_per_cluster ?: 1) as Integer
     return value < 1 ? 1 : value

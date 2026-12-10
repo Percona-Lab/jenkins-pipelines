@@ -89,7 +89,7 @@ pipeline {
                         platform_version      : PLATFORM_VER,
                         region                : EKS_REGION,
                         cluster_wide          : CLUSTER_WIDE,
-                        tests_per_cluster     : TESTS_PER_CLUSTER as Integer,
+                        tests_per_cluster     : TESTS_PER_CLUSTER,
                         pillar_version        : PILLAR_VERSION,
                         git_branch            : GIT_BRANCH,
                         source_repo           : sourceRepo,
