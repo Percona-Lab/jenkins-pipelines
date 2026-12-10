@@ -1,8 +1,7 @@
 // CLOUD-1014 pilot: run several PG e2e tests at the same time on each GKE cluster and compare
 // with one test per cluster. Same flow as pgo_gke.groovy, with these differences:
 // - NUM_CLUSTERS, TESTS_PER_CLUSTER, SLOT_START_DELAY and the cluster load settings are parameters;
-// - every test in the list may share a cluster (placement_all_shared), because PG has no placement
-//   tags yet: put only namespaced tests that leave cluster-wide objects alone in TEST_LIST;
+// - placement comes from OWN_CLUSTER_TESTS and TEST_LOCKS, because PG has no placement tags yet;
 // - IMAGE_OPERATOR is required and the job never builds or pushes an operator image;
 // - Allure report on.
 // Temporary: delete this file and the pgo-par job after the pilot.
@@ -19,13 +18,55 @@ def getLibraries() {
     libraries = loader.loadLibraries()
 }
 
+// Map of test name to [own: Boolean, locks: List] from OWN_CLUSTER_TESTS and TEST_LOCKS.
+Map pilotPlacement() {
+    def placement = [:]
+    for (name in (params.OWN_CLUSTER_TESTS ?: '').split('\\s+')) {
+        if (name) {
+            placement[name] = [own: true, locks: []]
+        }
+    }
+    for (line in (params.TEST_LOCKS ?: '').split('\\n')) {
+        def parts = line.split(':', 2)
+        if (parts.size() != 2 || !parts[0].trim()) {
+            continue
+        }
+        def lock = parts[0].trim()
+        for (name in parts[1].trim().split('\\s+')) {
+            if (!name) {
+                continue
+            }
+            def entry = placement[name] ?: [own: false, locks: []]
+            entry.locks = entry.locks + [lock]
+            placement[name] = entry
+        }
+    }
+    return placement
+}
+
 String jenkinsAgentLabel() {
     return params.JENKINS_AGENT == 'Hetzner' ? 'docker-x64-min' : 'docker'
 }
 
 pipeline {
     parameters {
-        text(name: 'TEST_LIST', defaultValue: '', description: 'Required. Tests to run, one per line. Only namespaced tests that do not touch cert-manager, chaos-mesh, CRDs or nodes.')
+        text(name: 'TEST_LIST', defaultValue: '', description: 'Tests to run, one per line. Empty: e2e-tests/run-release.csv')
+        text(name: 'OWN_CLUSTER_TESTS', defaultValue: '''k8s-upgrade
+huge-pages
+upgrade-minor
+operator-upgrade-cert-manager
+operator-upgrade-extensions
+migration-backup-s3
+migration-data-volumes
+migration-from-crunchy-backup-restore
+migration-from-crunchy-pv
+migration-from-crunchy-standby
+cert-management-policy
+cert-manager-tls
+custom-tls
+ldap-tls''', description: 'Tests that run alone on a cluster: they change CRDs, nodes, the cluster itself, or install cert-manager or the Crunchy operator')
+        text(name: 'TEST_LOCKS', defaultValue: '''vault: pg-tde pg-tde-wal-encrypt start-from-backup-tde major-upgrade-17-to-18 major-upgrade-18-to-19 standby-pgbackrest standby-streaming
+chaos-mesh: operator-self-healing self-healing standby-pgbackrest standby-streaming''', description: 'One line per lock, "lock: test test ...". Tests holding the same lock never run at the same time on one cluster (shared Vault in the vault namespace, chaos-mesh CRDs).')
         string(name: 'NUM_CLUSTERS', defaultValue: '3', description: 'Number of GKE clusters')
         string(name: 'TESTS_PER_CLUSTER', defaultValue: '4', description: 'Tests running at the same time on each cluster. 1 gives the serial baseline.')
         string(name: 'SLOT_START_DELAY', defaultValue: '0', description: 'Seconds between the first test of each slot, so the startup load does not line up')
@@ -68,8 +109,8 @@ pipeline {
         stage('Init Workspace') {
             steps {
                 script {
-                    if (!params.TEST_LIST?.trim() || !params.IMAGE_OPERATOR?.trim()) {
-                        error('TEST_LIST and IMAGE_OPERATOR are required for the pilot')
+                    if (!params.IMAGE_OPERATOR?.trim()) {
+                        error('IMAGE_OPERATOR is required: this job does not build or push an operator image')
                     }
                     deleteDir()
                     checkout scm
@@ -128,7 +169,7 @@ pipeline {
                         numClusters           : NUM_CLUSTERS as Integer,
                         tests_per_cluster     : TESTS_PER_CLUSTER as Integer,
                         slot_start_delay_seconds: SLOT_START_DELAY as Integer,
-                        placement_all_shared  : true,
+                        placement             : pilotPlacement(),
                         allure                : true,
                         cluster_load          : [
                             enabled           : CLUSTER_LOAD == 'YES',

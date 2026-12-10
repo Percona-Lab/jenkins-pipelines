@@ -291,6 +291,7 @@ void validateTestVariables(Map testVariables) {
         'numClusters',
         'operator',
         'pillar_version',
+        'placement',
         'placement_all_shared',
         'platform',
         'platform_arch',
@@ -494,9 +495,15 @@ void initTestRun(Map testVariables, Map config) {
     if (testsPerCluster(testVariables) > 1) {
         // placement_all_shared: every listed test may share a cluster, for operators without
         // placement tags yet (the PG pilot job). The job must list only tests that are safe to share.
-        def placed = testVariables.placement_all_shared ? testVariables.tests : loadTestPlacement(testVariables.tests)
-        if (testVariables.placement_all_shared) {
+        def placed
+        if (testVariables.placement != null) {
+            // CLOUD-1014 pilot: placement given by the job (PG has no tags in tests.yaml yet).
+            placed = applyTestPlacement(testVariables.tests, testVariables.placement)
+        } else if (testVariables.placement_all_shared) {
             echo "Placement: all ${testVariables.tests.size()} tests may share a cluster (placement_all_shared)"
+            placed = testVariables.tests
+        } else {
+            placed = loadTestPlacement(testVariables.tests)
         }
         if (placed == null) {
             // Without the tags, tests that change the CRD, cert-manager or other cluster-wide
@@ -546,7 +553,12 @@ List loadTestPlacement(List tests) {
             placement[fields[0]] = [own: fields[1] == 'own', locks: fields[2] == '-' ? [] : fields[2].split(',').toList()]
         }
     }
+    return applyTestPlacement(tests, placement)
+}
 
+// Sets ownCluster and locks on the tests from a map of test name to [own: Boolean, locks: List] and
+// returns them with ownCluster tests first, then tests with locks, then the rest.
+List applyTestPlacement(List tests, Map placement) {
     def own = []
     def locked = []
     def free = []
