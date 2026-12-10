@@ -118,7 +118,7 @@ pipeline {
                                 " 2>&1 | tee build.log
                              
                                 if [[ -f \$(ls pxc/sources/pxb24/results/*.tar.gz | head -1) ]]; then
-                                    until aws s3 cp --no-progress --acl public-read pxc/sources/pxb24/results/*.tar.gz s3://pxc-build-cache/${BUILD_TAG}/pxb24.tar.gz; do
+                                    until aws s3 cp --no-progress pxc/sources/pxb24/results/*.tar.gz s3://pxc-build-cache/${BUILD_TAG}/pxb24.tar.gz; do
                                         sleep 5
                                     done
                                 else
@@ -168,7 +168,7 @@ pipeline {
          
 								
                                     if [[ -f \$(ls pxc/sources/pxc56/results/*.tar.gz | head -1) ]]; then
-                                        until aws s3 cp --no-progress --acl public-read pxc/sources/pxc56/results/*.tar.gz s3://pxc-build-cache/${BUILD_TAG}/pxc56.tar.gz; do
+                                        until aws s3 cp --no-progress pxc/sources/pxc56/results/*.tar.gz s3://pxc-build-cache/${BUILD_TAG}/pxc56.tar.gz; do
                                         sleep 5
                                         done
                                     else
@@ -205,7 +205,7 @@ pipeline {
                                 " 2>&1 | tee build.log
                               
                                 if [[ -f \$(ls pxc/sources/pxc57/results/*.tar.gz | head -1) ]]; then
-                                    until aws s3 cp --no-progress --acl public-read pxc/sources/pxc57/results/*.tar.gz s3://pxc-build-cache/${BUILD_TAG}/pxc57.tar.gz; do
+                                    until aws s3 cp --no-progress pxc/sources/pxc57/results/*.tar.gz s3://pxc-build-cache/${BUILD_TAG}/pxc57.tar.gz; do
                                         sleep 5
                                     done
                                 else
