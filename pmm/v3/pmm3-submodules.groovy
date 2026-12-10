@@ -104,7 +104,6 @@ pipeline {
 
                         ${PATH_TO_SCRIPTS}/build-client-binary
                         aws s3 cp \
-                            --acl public-read \
                             results/tarball/pmm-client-*.tar.gz \
                             s3://pmm-build-cache/PR-BUILDS/pmm-client/pmm-client-${BRANCH_NAME}-${SHORTENED_COMMIT}.tar.gz
                     '''
@@ -131,7 +130,6 @@ pipeline {
                         ${PATH_TO_SCRIPTS}/build-client-binary
 
                         aws s3 cp \
-                            --acl public-read \
                             results/tarball/pmm-client-*-dynamic-ol8.tar.gz \
                             s3://pmm-build-cache/PR-BUILDS/pmm-client/pmm-client-dynamic-ol8-${BRANCH_NAME}-${SHORTENED_COMMIT}.tar.gz
                     '''
@@ -157,7 +155,6 @@ pipeline {
                         ${PATH_TO_SCRIPTS}/build-client-binary
 
                         aws s3 cp \
-                            --acl public-read \
                             results/tarball/pmm-client-*-dynamic-ol9.tar.gz \
                             s3://pmm-build-cache/PR-BUILDS/pmm-client/pmm-client-dynamic-ol9-${BRANCH_NAME}-${SHORTENED_COMMIT}.tar.gz
                     '''
