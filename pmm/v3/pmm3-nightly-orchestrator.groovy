@@ -568,11 +568,7 @@ timestamps {
                               "from a percona/pmm-qa checkout:\n" +
                               "  nightly/ci/finding.sh ${reportId} \"Investigator routine\" \"<test bug|setup bug|product bug|unstable>\" " +
                               "\"<one-sentence summary>\" <green re-run URL for unstable, fix PR for setup bug, else fix PR, Jira URL or -> \"<group>\" [\"<group>\" ...]\n" +
-                              "Each job's group is in https://percona.github.io/pmm-qa/nightly/reports/${reportId}.json." +
-                              (isRc ? "\n\nThis is PMM ${version} RC testing. When every finding is published, post exactly this one line, " +
-                                      "nothing else, with \"\${CLAUDE_PLUGIN_ROOT}/scripts/slack-bot.sh\" post '#qa-automation' -\n" +
-                                      "  PMM ${version} RC investigation finished: <N> test bug, <N> setup bug, <N> product bug, " +
-                                      "<N> unstable. Report: ${reportUrl}" : ''),
+                              "Each job's group is in https://percona.github.io/pmm-qa/nightly/reports/${reportId}.json.",
                     ]).toString()
                     withCredentials([
                         string(credentialsId: 'INVESTIGATOR_ROUTINE_ID', variable: 'ROUTINE_ID'),
@@ -596,6 +592,28 @@ timestamps {
                 } finally {
                     deleteDir()
                 }
+            }
+        }
+
+        if (isRc && params.PMM_QA_GIT_BRANCH == 'main') {
+            def nodeLabel = params.USE_ONDEMAND ? 'cli-ondemand' : 'cli'
+            node(nodeLabel) { fireReleaseRoutine('rc-tested', version) }
+            // Capped so the next nightly (no concurrent builds) does not queue behind a slow Investigator.
+            def triaged = totalBad == 0
+            for (int i = 0; i < 18 && !triaged; i++) {
+                // Also lets GitHub Pages serve the claims published above before the first read.
+                sleep(time: 10, unit: 'MINUTES')
+                node(nodeLabel) {
+                    def open = sh(returnStdout: true, script: "curl -fsS --max-time 30 " +
+                        "\"https://percona.github.io/pmm-qa/nightly/reports/${reportId}.json?t=\$(date +%s)\" | " +
+                        "jq '[.claims // [] | .[] | select(.by == \"Investigator routine\")] | length' || true").trim()
+                    triaged = open == '0'
+                }
+            }
+            if (triaged) {
+                node(nodeLabel) { fireReleaseRoutine('rc-triaged', version) }
+            } else {
+                echo 'The Investigator has not finished in 3 hours; the next release Routine run reads the report.'
             }
         }
     }
