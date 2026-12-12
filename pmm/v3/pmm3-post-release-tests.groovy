@@ -29,7 +29,8 @@ library changelog: false, identifier: 'v3lib@master', retriever: modernSCM(
 //
 // Ends with a one-line result in #qa-automation. On a main run it also fires the release Routine
 // twice: post-release-ready when Published release passes (the release PRs open), and
-// post-release-passed when everything passes (the Jira close-out).
+// post-release-passed when everything passes (the Jira close-out). A failed main run fires the
+// Investigator, then post-release-triaged once its findings are on the pmm-qa report page.
 
 String fetch(String url) {
     try {
@@ -682,17 +683,51 @@ ENDSSH
             script {
                 if (params.NOTIFY_INVESTIGATOR != false && params.PMM_QA_GIT_BRANCH == 'main') {
                     def version = env.PMM_SERVER_LATEST ?: params.PMM_VERSION
-                    node(params.USE_ONDEMAND != false ? 'agent-amd64-ondemand' : 'agent-amd64') {
+                    def nodeLabel = params.USE_ONDEMAND != false ? 'agent-amd64-ondemand' : 'agent-amd64'
+                    def reportId = "post-release-${currentBuild.number}"
+                    def claimed = false
+                    node(nodeLabel) {
+                        // The claim on the pmm-qa report page is what waitForTriage reads; finding.sh drops it.
+                        try {
+                            withCredentials([string(credentialsId: 'GITHUB_API_TOKEN', variable: 'GH_TOKEN')]) {
+                                withEnv(["REPORT_ID=${reportId}", "VERSION=${version}"]) {
+                                    sh '''
+                                        set -eu
+                                        rm -rf pmm-qa
+                                        git clone --depth 1 --single-branch --branch main https://github.com/percona/pmm-qa.git pmm-qa
+                                        now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+                                        jq -n --arg id "$REPORT_ID" --arg v "$VERSION" --arg url "$BUILD_URL" --arg at "$now" '{
+                                            run_id: $id, date: $at, image_tag: "\\($v) post-release", client_version: $v,
+                                            run_url: $url, status: "fail", summary: "post-release tests failed",
+                                            jobs: [{source: "jenkins", group: "post-release", name: "pmm3-post-release-testing",
+                                                    result: "failure", url: $url, duration_s: null}],
+                                            investigations: [],
+                                            claims: [{by: "Investigator routine", at: $at, suites: ["post-release"]}]}' > report.json
+                                        export PAGES_REMOTE="https://x-access-token:${GH_TOKEN}@github.com/percona/pmm-qa.git"
+                                        pmm-qa/nightly/ci/publish_report.sh report.json
+                                    '''
+                                }
+                            }
+                            claimed = true
+                        } catch (e) {
+                            echo "Could not publish the post-release report: ${e.message}"
+                        } finally {
+                            deleteDir()
+                        }
                         fireRoutine('Investigator routine', 'INVESTIGATOR_ROUTINE',
                             "PMM ${version} post-release tests failed: ${env.BUILD_URL}\n\n" +
                             "Find the root cause of each failed stage. For a test or setup bug, fix it, then re-run " +
                             "pmm3-post-release-testing with PMM_VERSION=${version}, PMM_QA_GIT_BRANCH set to your fix branch " +
                             "and NOTIFY_INVESTIGATOR=false until it is green, and only then open the fix PR. That PR joins " +
                             "the release PRs of PMM ${version}. For a product bug, file it in Jira with its cause.\n\n" +
-                            "When you finish, post exactly this one line, nothing else, with " +
-                            "\"\${CLAUDE_PLUGIN_ROOT}/scripts/slack-bot.sh\" post '#qa-automation' -\n" +
-                            "  PMM ${version} post-release investigation finished: <N> test bug, <N> setup bug, " +
-                            "<N> product bug, <N> unstable. PRs: <links or none>")
+                            "When you finish, publish each root cause to the report, one call per cause, from a percona/pmm-qa checkout:\n" +
+                            "  nightly/ci/finding.sh ${reportId} \"Investigator routine\" \"<test bug|setup bug|product bug|unstable>\" " +
+                            "\"<one-sentence summary>\" <fix PR for a test or setup bug, Jira URL for a product bug, " +
+                            "green re-run URL for unstable> post-release")
+                    }
+                    // Bounded so a stopped Investigator cannot hold the build; the next release Routine run reads the report.
+                    if (claimed && waitForTriage(reportId, nodeLabel, 8)) {
+                        node(nodeLabel) { fireReleaseRoutine('post-release-triaged', version) }
                     }
                 }
             }
