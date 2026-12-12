@@ -599,7 +599,17 @@ timestamps {
             def nodeLabel = params.USE_ONDEMAND ? 'cli-ondemand' : 'cli'
             node(nodeLabel) { fireReleaseRoutine('rc-tested', version) }
             // Capped so the next nightly (no concurrent builds) does not queue behind a slow Investigator.
-            def triaged = totalBad == 0 || waitForTriage(reportId, nodeLabel, 3)
+            def triaged = totalBad == 0
+            for (int i = 0; i < 18 && !triaged; i++) {
+                // Also lets GitHub Pages serve the claims published above before the first read.
+                sleep(time: 10, unit: 'MINUTES')
+                node(nodeLabel) {
+                    def open = sh(returnStdout: true, script: "curl -fsS --max-time 30 " +
+                        "\"https://percona.github.io/pmm-qa/nightly/reports/${reportId}.json?t=\$(date +%s)\" | " +
+                        "jq '[.claims // [] | .[] | select(.by == \"Investigator routine\")] | length' || true").trim()
+                    triaged = open == '0'
+                }
+            }
             if (triaged) {
                 node(nodeLabel) { fireReleaseRoutine('rc-triaged', version) }
             } else {
