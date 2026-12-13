@@ -180,9 +180,9 @@ chaos-mesh: operator-self-healing self-healing standby-pgbackrest standby-stream
                             cpu_percent       : LOAD_HIGH_CPU as Integer,
                             memory_percent    : LOAD_HIGH_MEMORY as Integer,
                             high_after_seconds: LOAD_HIGH_AFTER as Integer,
-                            admit_cpu_percent : ADMIT_CPU as Integer,
-                            admit_memory_percent: ADMIT_MEMORY as Integer,
-                            admit_after_start_seconds: ADMIT_AFTER_START as Integer
+                            admit_cpu_percent : (params.ADMIT_CPU ?: '60') as Integer,
+                            admit_memory_percent: (params.ADMIT_MEMORY ?: '60') as Integer,
+                            admit_after_start_seconds: (params.ADMIT_AFTER_START ?: '120') as Integer
                         ],
                         kubeconfigPath        : '/tmp',
                         retries               : 1,
