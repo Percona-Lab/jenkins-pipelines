@@ -74,6 +74,9 @@ chaos-mesh: operator-self-healing self-healing standby-pgbackrest standby-stream
         string(name: 'LOAD_HIGH_CPU', defaultValue: '90', description: 'Mark a cluster HIGH when its busiest node stays at this CPU % or more...')
         string(name: 'LOAD_HIGH_MEMORY', defaultValue: '70', description: '...or at this memory % or more...')
         string(name: 'LOAD_HIGH_AFTER', defaultValue: '120', description: '...for this many seconds without a break')
+        string(name: 'ADMIT_CPU', defaultValue: '60', description: 'Start a test next to running ones only while the busiest node is below this CPU %...')
+        string(name: 'ADMIT_MEMORY', defaultValue: '60', description: '...and below this memory %...')
+        string(name: 'ADMIT_AFTER_START', defaultValue: '120', description: '...and this many seconds after the previous start on the cluster')
         choice(name: 'IGNORE_PREVIOUS_RUN', choices: ['YES', 'NO'], description: 'Ignore passed tests in previous run (run all)')
         choice(name: 'ARCH', choices: ['amd64', 'arm64'], description: 'Architecture')
         choice(name: 'PILLAR_VERSION', choices: ['none', '14', '14-postgis', '14-community', '15', '15-postgis', '15-community', '16', '16-postgis', '16-community', '17', '17-postgis', '17-community', '18', '18-postgis', '18-community', '19', '19-postgis', '19-community'], description: 'For release runs. PG version to test. Use -postgis or -community to select those images from release_versions. PostgreSQL 19 community supports UBI9 only.')
@@ -176,7 +179,10 @@ chaos-mesh: operator-self-healing self-healing standby-pgbackrest standby-stream
                             interval_seconds  : 30,
                             cpu_percent       : LOAD_HIGH_CPU as Integer,
                             memory_percent    : LOAD_HIGH_MEMORY as Integer,
-                            high_after_seconds: LOAD_HIGH_AFTER as Integer
+                            high_after_seconds: LOAD_HIGH_AFTER as Integer,
+                            admit_cpu_percent : ADMIT_CPU as Integer,
+                            admit_memory_percent: ADMIT_MEMORY as Integer,
+                            admit_after_start_seconds: ADMIT_AFTER_START as Integer
                         ],
                         kubeconfigPath        : '/tmp',
                         retries               : 1,

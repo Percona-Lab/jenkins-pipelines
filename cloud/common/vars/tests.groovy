@@ -1174,6 +1174,16 @@ void runTest(Map testConfig) {
             if (testConfig.sharedClusterKubeconfig) {
                 dumpTerminatingNamespaces(testConfig.sharedClusterKubeconfig)
             }
+            // The next attempt overwrites the log: keep this one as <test>.attempt<N>.log.
+            try {
+                pushLogFile(testName, [
+                    sourceDir     : 'source',
+                    gitShortCommit: testVariables.git_short_commit,
+                    s3Name        : "${testName}.attempt${attempt}.log"
+                ])
+            } catch (logErr) {
+                echo "Warning: failed to push the attempt ${attempt} log for ${testName}: ${logErr}"
+            }
             try {
                 if (testConfig.sharedClusterKubeconfig) {
                     // Other tests run on this cluster: delete only this test's namespaces.
@@ -1712,7 +1722,7 @@ void pushLogFile(String testName, Map config = [:]) {
     def sourceDir = config.sourceDir ?: 'source'
     def gitShortCommit = config.gitShortCommit ?: env.GIT_SHORT_COMMIT
     def logFilePath = "${sourceDir}/e2e-tests/logs/${testName}.log"
-    def logFileName = "${testName}.log"
+    def logFileName = config.s3Name ?: "${testName}.log"
 
     echo "Push logfile ${logFileName} to S3!"
     withCredentials([aws(credentialsId: 'AMI/OVF', accessKeyVariable: 'AWS_ACCESS_KEY_ID', secretKeyVariable: 'AWS_SECRET_ACCESS_KEY')]) {
