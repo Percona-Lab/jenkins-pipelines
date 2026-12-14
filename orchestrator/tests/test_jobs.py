@@ -14,6 +14,36 @@ REPO = "https://github.com/nogueiraanderson/orchestrator-staging"
 SCRIPTS = "https://github.com/Percona-Lab/jenkins-pipelines.git"
 STAGES = ("cve", "integration", "system")
 IID = "sha256:" + "d" * 64
+SUITES = ("source", "build", "unit", "integration", "docs")
+INTEGRATION = """Code formatting check result: PASSED
+# Building
+# Running unit tests
+ok   github.com/openark/orchestrator/go/inst
+Automatic tests start requested
+# Running integration tests
+### testing via mysql
+Testing: analysis-ok....
++ pass
+Testing: can-replicate..- applying configuration: ./tests/integration/can-replicate/config.json
+..
++ pass
+- done testing via mysql
+### testing via sqlite
+Testing: analysis-ok....
++ pass
+Testing: can-replicate....
++ pass
+- done testing via sqlite
+# Validating documentation
+"""
+SYSTEM = """Test finished. Testname: co-master-failover status: PASSED
+Test finished. Testname: gtid-errant status: PASSED
+Test results (cnt/executed_tests_cnt/total_tests_count):
+PASSED:   2/2/2
+UNSTABLE: 0/2/2
+SKIPPED:  0/2/2
+FAILED:   0/2/2
+"""
 
 
 def report(level=None):
@@ -76,6 +106,21 @@ class Jobs(unittest.TestCase):
         (self.product / "docker").mkdir()
         for kind in ("cve", "test", "system"):
             (self.product / f"docker/Dockerfile.{kind}").write_text("FROM scratch\n")
+        for kind, names in (
+            ("integration", ("analysis-ok", "can-replicate")),
+            ("system", ("gtid-errant", "co-master-failover")),
+        ):
+            for name in names:
+                case = self.product / "tests" / kind / name
+                case.mkdir(parents=True)
+                (case / "run").touch()
+        (self.product / "tests/system/gtid-errant/run_condition").touch()
+        # Older product branches omit errexit. Exercise the exact command passed to Docker.
+        (self.product / "script/test-all").write_text("".join(f"script/test-{name}\n" for name in SUITES))
+        for name in ("download-mysql", *(f"test-{suite}" for suite in SUITES)):
+            step = self.product / "script" / name
+            step.write_text('#!/bin/bash\n[[ ${FAIL_STEP:-} != "${0##*/}" ]]\n')
+            step.chmod(0o755)
         self.sha = self.commit(self.product)
         self.env["EXPECTED_SHA"] = self.sha
         shutil.copytree(ROOT / "orchestrator/local", self.jobs / "orchestrator/local")
@@ -90,6 +135,11 @@ class Jobs(unittest.TestCase):
             '    exit "${BUILD_EXIT:-0}"\n'
             "fi\n"
             "[[ $1 == run ]]\n"
+            "if [[ ${CHECK_ENTRYPOINT:-} == yes ]]; then\n"
+            "    while [[ $1 != --entrypoint ]]; do shift; done\n"
+            "    [[ $2 == /bin/bash && $3 == sha256:* ]]\n"
+            '    "$2" "${@:4}"\n'
+            "fi\n"
             'printf "%s" "$FIXTURE"\n'
             'exit "${RUN_EXIT:-0}"\n'
         )
@@ -277,18 +327,96 @@ class Jobs(unittest.TestCase):
 
     def test_integration_completion(self):
         self.invoke("checkout", "integration")
-        good = "### testing via mysql\n+ pass\n- done testing via mysql\n### testing via sqlite\n+ pass\n- done testing via sqlite\n"
-        self.invoke("run-integration-tests", FIXTURE=good, RUN_EXIT="1", ok=False)
-        self.invoke("run-integration-tests", FIXTURE=good.split("### testing via sqlite")[0], ok=False)
-        self.invoke("run-integration-tests", FIXTURE=good)
+        self.invoke("run-integration-tests", FIXTURE=INTEGRATION, RUN_EXIT="1", ok=False)
+        invalid = [
+            INTEGRATION.split("### testing via sqlite")[0],
+            INTEGRATION.replace("Testing: analysis-ok....\n+ pass\n", "", 1),
+            INTEGRATION.replace("analysis-ok", "can-replicate", 1),
+            INTEGRATION.replace("analysis-ok", "other", 1),
+            INTEGRATION.replace("+ pass\n", "", 1),
+            INTEGRATION.replace("+ pass\n", "+ pass\n+ pass\n", 1),
+            INTEGRATION.replace("# Running unit tests\n", ""),
+            INTEGRATION.replace("# Validating documentation\n", ""),
+            INTEGRATION + INTEGRATION,
+        ]
+        for fixture in invalid:
+            with self.subTest(fixture=fixture):
+                self.invoke("run-integration-tests", FIXTURE=fixture, ok=False)
+                self.assertFalse(self.result.exists())
+        self.invoke("run-integration-tests", FIXTURE=INTEGRATION, CHECK_ENTRYPOINT="yes")
         self.assertEqual(self.result.read_text().strip(), "SUCCESS")
+
+    def test_inventory_must_come_from_the_product_suite(self):
+        tests = self.product / "tests"
+        (tests / "integration").rename(tests / "other")
+        (tests / "integration").symlink_to("other")
+        for case in (tests / "system").iterdir():
+            shutil.rmtree(case)
+        (tests / "system/README").touch()
+        self.env["EXPECTED_SHA"] = self.commit(self.product)
+        for stage, fixture in (("integration", INTEGRATION), ("system", SYSTEM)):
+            self.invoke("checkout", stage)
+            self.invoke(f"run-{stage}-tests", FIXTURE=fixture, ok=False)
+            self.assertFalse(self.result.exists())
+            shutil.rmtree(self.jobs / "orchestrator/sources")
+
+    def test_legacy_script_stops_after_each_failure(self):
+        self.env.pop("EXPECTED_SHA")
+        self.invoke("checkout", "integration")
+        for name in ("download-mysql", *(f"test-{suite}" for suite in SUITES)):
+            with self.subTest(name=name):
+                self.invoke(
+                    "run-integration-tests", FIXTURE=INTEGRATION, CHECK_ENTRYPOINT="yes", FAIL_STEP=name, ok=False
+                )
+                self.assertFalse(self.result.exists())
+        self.invoke("run-integration-tests", FIXTURE=INTEGRATION, CHECK_ENTRYPOINT="yes")
+        self.assertEqual(self.result.read_text().strip(), "SUCCESS")
+
+    def test_failed_tests_cannot_be_overridden_by_passes(self):
+        self.invoke("checkout", "integration")
+        for failure in ("--- FAIL: TestRegression\nFAIL\tpackage-name", "FAIL\tpackage-name [build failed]", "+ FAIL"):
+            with self.subTest(failure=failure):
+                self.invoke("run-integration-tests", FIXTURE=failure + "\n" + INTEGRATION)
+                self.assertEqual(self.result.read_text().strip(), "FAILURE")
+                self.result.unlink()
 
     def test_system_completion(self):
         self.invoke("checkout", "system")
-        good = "PASSED:   2/2/2\nUNSTABLE: 0/2/2\nSKIPPED:  0/2/2\nFAILED:   0/2/2\n"
-        self.invoke("run-system-tests", FIXTURE=good, RUN_EXIT="1", ok=False)
-        self.invoke("run-system-tests", FIXTURE=good.replace("/2/2", "/2/3"), ok=False)
-        self.invoke("run-system-tests", FIXTURE=good)
+        self.invoke("run-system-tests", FIXTURE=SYSTEM, RUN_EXIT="1", ok=False)
+        partial = SYSTEM.split("\n", 1)[1]
+        invalid = [
+            SYSTEM.replace("/2/2", "/2/3"),
+            SYSTEM.replace("gtid-errant", "other"),
+            SYSTEM.replace("gtid-errant", "co-master-failover"),
+            SYSTEM.replace("status: PASSED", "status: FAILED", 1),
+            partial,
+            partial.replace("2/2/2", "1/1/1").replace("/2/2", "/1/1"),
+            SYSTEM + SYSTEM,
+        ]
+        for fixture in invalid:
+            with self.subTest(fixture=fixture):
+                self.invoke("run-system-tests", FIXTURE=fixture, ok=False)
+                self.assertFalse(self.result.exists())
+        self.invoke("run-system-tests", FIXTURE=SYSTEM)
+        self.assertEqual(self.result.read_text().strip(), "SUCCESS")
+
+    def test_system_case_status_and_conditions(self):
+        self.invoke("checkout", "system")
+        one = SYSTEM.replace("2/2/2", "1/2/2")
+        for status, expected in (("FAILED", "FAILURE"), ("UNSTABLE", "UNSTABLE")):
+            fixture = one.replace("status: PASSED", f"status: {status}", 1)
+            fixture = fixture.replace(f"{status + ':':10}0", f"{status + ':':10}1")
+            self.invoke("run-system-tests", FIXTURE=fixture)
+            self.assertEqual(self.result.read_text().strip(), expected)
+            self.result.unlink()
+        skipped = one.replace("gtid-errant status: PASSED", "gtid-errant status: SKIPPED").replace(
+            "SKIPPED:  0", "SKIPPED:  1"
+        )
+        reason = "Skipping execution of test gtid-errant, because its run condition is not met\n"
+        self.invoke("run-system-tests", FIXTURE=skipped, ok=False)
+        swapped = (reason + skipped).replace("co-master-failover", "temp").replace("gtid-errant", "co-master-failover")
+        self.invoke("run-system-tests", FIXTURE=swapped.replace("temp", "gtid-errant"), ok=False)
+        self.invoke("run-system-tests", FIXTURE=reason + skipped)
         self.assertEqual(self.result.read_text().strip(), "SUCCESS")
 
 

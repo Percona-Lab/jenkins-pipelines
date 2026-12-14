@@ -45,12 +45,20 @@ def run_image(kind, scratch):
         run.extend(["--env", "ALLOW_TESTS_FAILURES=YES"])
     if kind != "cve":
         run.extend(["--env", "RUN_TESTS=YES", "--env", "TARBALL_URL=" + os.getenv("PS_TARBALL", "")])
+    command = []
+    if kind == "integration":
+        # Older test-all scripts return only the docs status. Keep Dockerfile.test's
+        # working directory and commands, but propagate each script failure.
+        run.extend(["--entrypoint", "/bin/bash"])
+        command = ["-ec", "bash -e script/download-mysql && exec bash -e script/test-all"]
     subprocess.run(build + ["."], cwd=PRODUCT, check=True)
     image = iid.read_text().strip()
     require(re.fullmatch(r"sha256:[0-9a-f]{64}", image), "Docker did not return an image ID")
     # Keep the runtime output separate from build logs so a cached layer cannot supply a result.
     with (scratch / "run.log").open("w+b") as output:
-        with subprocess.Popen(run + [image], cwd=PRODUCT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as proc:
+        with subprocess.Popen(
+            run + [image, *command], cwd=PRODUCT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT
+        ) as proc:
             for chunk in iter(lambda: proc.stdout.read1(65536), b""):
                 sys.stdout.buffer.write(chunk)
                 sys.stdout.buffer.flush()
@@ -170,23 +178,73 @@ def scan_result(text):
     return result
 
 
+def test_inventory(kind):
+    root = PRODUCT / "tests" / kind
+    require(root.resolve() == root and root.is_dir(), f"Invalid {kind} test directory")
+    cases = {case.name: case for case in root.iterdir() if not case.is_symlink() and case.is_dir()}
+    require(cases, f"No {kind} tests in product checkout")
+    return cases
+
+
 def integration_result(text):
-    if "+ FAIL" in text:
+    if "+ FAIL" in text or re.search(r"^\s*(?:--- FAIL:|FAIL(?:\s|$))", text, re.MULTILINE):
         return "FAILURE"
+    cases = test_inventory("integration")
+    markers = [
+        "Code formatting check result: PASSED",
+        "# Building",
+        "# Running unit tests",
+        "# Running integration tests",
+        "### testing via mysql",
+        "- done testing via mysql",
+        "### testing via sqlite",
+        "- done testing via sqlite",
+        "# Validating documentation",
+    ]
+    lines = text.splitlines()
+    require([line for line in lines if line in markers] == markers, "Missing, duplicate or out-of-order test suite")
     for db in ("mysql", "sqlite"):
-        suite = re.search(rf"^### testing via {db}$([\s\S]*?)^- done testing via {db}$", text, re.MULTILINE)
-        require(suite and "+ pass" in suite.group(1).splitlines(), f"Incomplete {db} integration tests")
+        start = lines.index(f"### testing via {db}")
+        end = lines.index(f"- done testing via {db}")
+        passed = set()
+        pending = None
+        for line in lines[start + 1 : end]:
+            if line.startswith("Testing: "):
+                # The runner appends progress dots, then an optional configuration message.
+                name = line[len("Testing: ") :].partition("..")[0]
+                require(pending is None and name in cases and name not in passed, f"Unexpected {db} test case")
+                pending = name
+            elif line == "+ pass":
+                require(pending is not None, f"Unmatched {db} pass")
+                passed.add(pending)
+                pending = None
+        require(pending is None and passed == cases.keys(), f"Incomplete {db} integration tests")
     return "SUCCESS"
 
 
 def system_result(text):
+    cases = test_inventory("system")
+    finished = re.findall(r"^Test finished\. Testname: (\S+) status: (\S+)$", text, re.MULTILINE)
+    require(
+        len(finished) == len(cases) and dict(finished).keys() == cases.keys(), "Incomplete or duplicate system tests"
+    )
+    skipped = [name for name, result in finished if result == "SKIPPED"]
+    reasons = re.findall(
+        r"^Skipping execution of test (\S+), because its run condition is not met$", text, re.MULTILINE
+    )
+    require(sorted(reasons) == sorted(skipped), "Unverified system test skip")
+    for name in skipped:
+        condition = cases[name] / "run_condition"
+        require(not condition.is_symlink() and condition.is_file(), "Skipped an unconditional system test")
     records = re.findall(r"^(PASSED|UNSTABLE|SKIPPED|FAILED):[ \t]+(\d+)/(\d+)/(\d+)$", text, re.MULTILINE)
     counts = {label: int(count) for label, count, _, _ in records}
     require(len(records) == len(counts) == 4, "Missing or duplicate system test totals")
-    total = sum(counts.values())
+    total = len(cases)
     require(
-        total > 0 and all(int(ran) == int(expected) == total for _, _, ran, expected in records),
-        "Incomplete system tests",
+        sum(counts.values()) == total
+        and all(int(ran) == int(expected) == total for _, _, ran, expected in records)
+        and all(count == sum(status == label for _, status in finished) for label, count in counts.items()),
+        "Inconsistent system test totals",
     )
     if counts["FAILED"]:
         return "FAILURE"
