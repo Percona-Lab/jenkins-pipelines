@@ -1,0 +1,296 @@
+"""Run with uv run --no-project orchestrator/tests/test_jobs.py from the repository root."""
+
+import json
+import os
+import shutil
+import subprocess
+import tempfile
+import unittest
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+REPO = "https://github.com/nogueiraanderson/orchestrator-staging"
+SCRIPTS = "https://github.com/Percona-Lab/jenkins-pipelines.git"
+STAGES = ("cve", "integration", "system")
+IID = "sha256:" + "d" * 64
+
+
+def report(level=None):
+    return {
+        "schema": 1,
+        "scanner": "govulncheck",
+        "version": "v1.9.0",
+        "db": "https://vuln.go.dev",
+        "db_last_modified": "2026-12-11T20:01:02Z",
+        "go_version": "go1.26.11",
+        "exit": 0,
+        "complete": True,
+        "findings": {"GO-2026-1000": level} if level else {},
+        "counts": {key: int(level == key) for key in ("module", "package", "symbol")},
+        "result": "FAILED" if level else "PASSED",
+    }
+
+
+def scan(data):
+    counters = data["counts"]
+    return (
+        f"CVE_REPORT {json.dumps(data)}\n"
+        f"affecting_cves_cnt:       {counters['symbol']}\n"
+        f"waring_package_cves_cnt:  {counters['package']}\n"
+        f"waring_import_cves_cnt:   {counters['module']}\n"
+        f"CVE check result: {data['result']}\n"
+    )
+
+
+class Jobs(unittest.TestCase):
+    def setUp(self):
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        self.work = Path(work.name)
+        self.product = self.work / "origin"
+        self.jobs = self.work / "jobs"
+        self.result = self.jobs / "result"
+        self.env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        self.env.update(
+            HOME=str(self.work),
+            GIT_CONFIG_NOSYSTEM="1",
+            GIT_ALLOW_PROTOCOL="file",
+            GIT_REPO=REPO,
+            BRANCH="master",
+            BUILD_NUMBER="456",
+            RESULT_FILE=str(self.result),
+            PATH=f"{self.work}:{self.env['PATH']}",
+            WORKSPACE=str(self.jobs),
+            PS_TARBALL="https://example.invalid/tarball",
+            DOCKER_CALLS=str(self.work / "calls"),
+        )
+        self.git(self.work, "config", "--global", f"url.{self.product.as_uri()}.insteadOf", REPO)
+        self.product.mkdir()
+        self.git(self.product, "init", "-q", "-b", "master")
+        # A product checkout must never cause the host to execute a script from the product.
+        (self.product / "script").mkdir()
+        dock = self.product / "script/dock"
+        dock.write_text('#!/bin/sh\ntouch "$WORKSPACE/unsafe"\nexit 1\n')
+        dock.chmod(0o755)
+        (self.product / "docker").mkdir()
+        for kind in ("cve", "test", "system"):
+            (self.product / f"docker/Dockerfile.{kind}").write_text("FROM scratch\n")
+        self.sha = self.commit(self.product)
+        self.env["EXPECTED_SHA"] = self.sha
+        shutil.copytree(ROOT / "orchestrator/local", self.jobs / "orchestrator/local")
+        self.git(self.jobs, "init", "-q", "-b", "orchestrator")
+        self.scripts_sha = self.commit(self.jobs)
+        fake = self.work / "docker"
+        fake.write_text(
+            '#!/bin/bash\nset -eu\necho "$*" >> "$DOCKER_CALLS"\n'
+            "if [[ $1 == build ]]; then\n"
+            "    while [[ $1 != --iidfile ]]; do shift; done\n"
+            '    echo "${DOCKER_IID:-' + IID + '}" > "$2"\n'
+            '    exit "${BUILD_EXIT:-0}"\n'
+            "fi\n"
+            "[[ $1 == run ]]\n"
+            'printf "%s" "$FIXTURE"\n'
+            'exit "${RUN_EXIT:-0}"\n'
+        )
+        fake.chmod(0o755)
+
+    def git(self, cwd, *args):
+        return subprocess.check_output(["git", *args], env=self.env, cwd=cwd, text=True).strip()
+
+    def commit(self, cwd):
+        self.git(cwd, "add", ".")
+        self.git(cwd, "-c", "user.name=CI", "-c", "user.email=ci@example.invalid", "commit", "-qm", "test")
+        return self.git(cwd, "rev-parse", "HEAD")
+
+    def invoke(self, script, *args, ok=True, **extra):
+        proc = subprocess.run(
+            [f"./orchestrator/local/{script}", *args],
+            cwd=self.jobs,
+            env={**self.env, **extra},
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            timeout=15,
+            check=False,
+        )
+        self.assertEqual(proc.returncode == 0, ok, proc.stdout)
+        return proc.stdout
+
+    def test_jjb_renders_pinned_jobs(self):
+        for name in ("orchestrator-cve-check", "orchestrator"):
+            xml = subprocess.check_output(
+                ["jenkins-jobs", "--ignore-cache", "test", f"orchestrator/jenkins/{name}.yml"],
+                cwd=ROOT,
+                text=True,
+            )
+            root = ET.fromstring(xml)
+            self.assertEqual(root.findtext(".//scm//url"), SCRIPTS)
+            self.assertEqual(root.findtext(".//scm/branches/*/name"), "orchestrator")
+            params = {e.findtext("name"): e.findtext("defaultValue") for e in root.findall(".//parameterDefinitions/*")}
+            self.assertEqual(params["EXPECTED_SHA"], "")
+            self.assertEqual(params["JENKINS_SCRIPTS_REPO"], SCRIPTS)
+            self.assertEqual(params["JENKINS_SCRIPTS_BRANCH"], "orchestrator")
+            self.assertEqual(params["BRANCH"], "master")
+            self.assertEqual(
+                len(root.findall(".//hudson.triggers.TimerTrigger")), int(name == "orchestrator-cve-check")
+            )
+
+    def test_all_three_stage_contracts(self):
+        for stage in STAGES:
+            with self.subTest(stage=stage):
+                self.invoke("checkout", stage)
+                proof = json.loads((self.jobs / f"checkout-proof/{stage}.json").read_text())
+                self.assertEqual(
+                    proof,
+                    {
+                        "schema": 1,
+                        "stage": stage,
+                        "repository": REPO,
+                        "branch": "master",
+                        "expected_sha": self.sha,
+                        "sha": self.sha,
+                        "scripts_sha": self.scripts_sha,
+                        "build_number": "456",
+                    },
+                )
+                shutil.rmtree(self.jobs / "orchestrator/sources")
+
+    def test_optional_sha_and_tag(self):
+        self.git(self.product, "tag", "v1")
+        del self.env["EXPECTED_SHA"]
+        self.invoke("checkout", "system", BRANCH="v1")
+        proof = json.loads((self.jobs / "checkout-proof/system.json").read_text())
+        self.assertEqual((proof["expected_sha"], proof["sha"], proof["branch"]), ("", self.sha, "v1"))
+
+    def test_wrong_expected_sha_for_every_checkout(self):
+        for stage in STAGES:
+            with self.subTest(stage=stage):
+                output = self.invoke("checkout", stage, EXPECTED_SHA="f" * 40, ok=False)
+                self.assertIn("EXPECTED_SHA", output)
+                self.assertFalse((self.jobs / f"checkout-proof/{stage}.json").exists())
+                shutil.rmtree(self.jobs / "orchestrator/sources")
+
+    def test_malformed_sha(self):
+        for value in ("a" * 39, "A" * 40, "g" * 40, " ", "a" * 40 + "\n"):
+            with self.subTest(value=value):
+                self.invoke("checkout", "cve", EXPECTED_SHA=value, ok=False)
+                self.assertFalse((self.jobs / "orchestrator/sources").exists())
+
+    def test_moved_branch_and_stale_workspace(self):
+        (self.product / "changed").touch()
+        self.commit(self.product)
+        self.invoke("checkout", "integration", ok=False)
+        self.assertFalse((self.jobs / "checkout-proof/integration.json").exists())
+        self.git(self.product, "reset", "--hard", self.sha)
+        self.invoke("checkout", "integration", ok=False)
+        self.assertFalse((self.jobs / "checkout-proof/integration.json").exists())
+
+    def test_scan_clean_and_findings(self):
+        self.invoke("checkout", "cve")
+        for level in (None, "symbol", "package", "module"):
+            with self.subTest(level=level):
+                data = report(level)
+                self.invoke("run-cve-tests", FIXTURE=scan(data))
+                self.assertEqual(self.result.read_text().strip(), data["result"])
+                self.assertEqual(json.loads((self.jobs / "cve-report.json").read_text()), data)
+                self.result.unlink()
+                (self.jobs / "cve-report.json").unlink()
+        self.assertFalse((self.jobs / "unsafe").exists())
+        calls = (self.work / "calls").read_text()
+        self.assertIn(IID, calls)
+        self.assertNotIn(":latest", calls)
+
+    def test_incomplete_or_contradictory_scan(self):
+        self.invoke("checkout", "cve")
+        valid = scan(report())
+        invalid = [
+            "",
+            "CVE check result: PASSED\n",
+            valid.split("CVE check result")[0],
+            valid + "CVE check result: PASSED\n",
+            valid + valid,
+            valid.replace("       0", "       1"),
+            valid.replace("CVE_REPORT ", "CVE_REPORT {"),
+            valid.replace('"exit": 0', '"exit": 0, "exit": 0'),
+            valid.replace('"complete": true', '"complete": false'),
+            valid.replace('"exit": 0', '"exit": 1'),
+            valid.replace("go1.26.11", "unknown"),
+            valid.replace("v1.9.0", "v1.8.9"),
+            valid.replace("2026-12-11", "2026-14-55"),
+            valid.replace("vuln.go.dev", "bad.invalid"),
+            valid.replace('"module": 0', '"module": false'),
+            valid.replace('"module": 0', '"module": 1'),
+            scan(report("package")).replace("FAILED", "PASSED"),
+            scan(report("symbol")).replace("GO-", "X-"),
+        ]
+        for fixture in invalid:
+            with self.subTest(fixture=fixture):
+                self.invoke("run-cve-tests", FIXTURE=fixture, ok=False)
+                self.assertFalse(self.result.exists())
+                self.assertFalse((self.jobs / "cve-report.json").exists())
+
+    def test_old_product(self):
+        del self.env["EXPECTED_SHA"]
+        self.invoke("checkout", "cve")
+        summary = (
+            "The package pattern matched the following 2 root packages:\n  example/pkg\n  example/pkg2\n"
+            "Govulncheck scanned the following 1 modules and the go1.26.11 standard library:\n"
+            "  example\n\nNo vulnerabilities found.\n"
+        )
+        tail = scan(report()).split("\n", 1)[1]
+        self.invoke("run-cve-tests", FIXTURE=tail, ok=False)
+        self.invoke("run-cve-tests", FIXTURE=summary * 2 + tail)
+        self.assertEqual(self.result.read_text().strip(), "PASSED")
+        self.assertFalse((self.jobs / "cve-report.json").exists())
+
+    def test_old_product_findings(self):
+        del self.env["EXPECTED_SHA"]
+        self.invoke("checkout", "cve")
+        summary = (
+            "The package pattern matched the following 2 root packages:\n  example/pkg\n  example/pkg2\n"
+            "Govulncheck scanned the following 1 modules and the go1.26.11 standard library:\n"
+            "  example\n\n=== Symbol Results ===\nVulnerability #1: GO-2026-1234\n"
+            "=== Package Results ===\n=== Module Results ===\n"
+            "Your code is affected by 1 vulnerability from the Go standard library.\n"
+            "This scan found no other vulnerabilities in packages you import or modules you\nrequire.\n"
+        )
+        tail = scan(report("symbol")).split("\n", 1)[1]
+        self.invoke("run-cve-tests", FIXTURE=summary * 2 + tail)
+        self.assertEqual(self.result.read_text().strip(), "FAILED")
+        self.assertFalse((self.jobs / "cve-report.json").exists())
+
+    def test_product_files_changed_after_proof(self):
+        self.invoke("checkout", "integration")
+        product = self.jobs / "orchestrator/sources/orchestrator"
+        (product / "docker/Dockerfile.test").write_text("FROM busybox\n")
+        self.invoke("run-integration-tests", FIXTURE="", ok=False)
+        self.assertFalse((self.work / "calls").exists())
+
+    def test_docker_or_scanner_failure(self):
+        self.invoke("checkout", "cve")
+        for var in ("RUN_EXIT", "BUILD_EXIT", "DOCKER_IID"):
+            with self.subTest(var=var):
+                self.invoke("run-cve-tests", FIXTURE=scan(report()), ok=False, **{var: "42"})
+                self.assertFalse(self.result.exists())
+                self.assertFalse((self.jobs / "cve-report.json").exists())
+
+    def test_integration_completion(self):
+        self.invoke("checkout", "integration")
+        good = "### testing via mysql\n+ pass\n- done testing via mysql\n### testing via sqlite\n+ pass\n- done testing via sqlite\n"
+        self.invoke("run-integration-tests", FIXTURE=good, RUN_EXIT="1", ok=False)
+        self.invoke("run-integration-tests", FIXTURE=good.split("### testing via sqlite")[0], ok=False)
+        self.invoke("run-integration-tests", FIXTURE=good)
+        self.assertEqual(self.result.read_text().strip(), "SUCCESS")
+
+    def test_system_completion(self):
+        self.invoke("checkout", "system")
+        good = "PASSED:   2/2/2\nUNSTABLE: 0/2/2\nSKIPPED:  0/2/2\nFAILED:   0/2/2\n"
+        self.invoke("run-system-tests", FIXTURE=good, RUN_EXIT="1", ok=False)
+        self.invoke("run-system-tests", FIXTURE=good.replace("/2/2", "/2/3"), ok=False)
+        self.invoke("run-system-tests", FIXTURE=good)
+        self.assertEqual(self.result.read_text().strip(), "SUCCESS")
+
+
+if __name__ == "__main__":
+    unittest.main()
