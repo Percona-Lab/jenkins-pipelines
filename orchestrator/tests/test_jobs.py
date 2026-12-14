@@ -2,6 +2,7 @@
 
 import hashlib
 import importlib.util
+import io
 import json
 import os
 import shutil
@@ -9,6 +10,7 @@ import subprocess
 import tempfile
 import unittest
 import xml.etree.ElementTree as ET
+from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
@@ -17,7 +19,7 @@ REPO = "https://github.com/nogueiraanderson/orchestrator-staging"
 SCRIPTS = "https://github.com/Percona-Lab/jenkins-pipelines.git"
 STAGES = ("cve", "integration", "system")
 IID = "sha256:" + "d" * 64
-PROVIDER = "059c3b647e97bf89134b5791a1c79c1872f51ccb"
+OTHER = "https://github.com/example/orchestrator"
 PROVIDER_HASHES = {
     "script/test-cve": "4ff230ec7c08c97691662a3383bf59a591495b59c9939589b7aa0ba0075e93c6",
     "script/cve-report.go": "a77e56925b4b08ea9c9de00a9efff5223471e1f519c38cca94ae4356f0a2e479",
@@ -109,19 +111,27 @@ class Jobs(unittest.TestCase):
             PS_TARBALL="https://example.invalid/tarball",
             DOCKER_CALLS=str(self.work / "calls"),
         )
-        self.git(self.work, "config", "--global", f"url.{self.product.as_uri()}.insteadOf", REPO)
+        for address in (
+            REPO,
+            OTHER,
+            "https://github.com/percona/orchestrator",
+            "https://github.com/nogueiraanderson/orchestrator",
+        ):
+            self.git(self.work, "config", "--global", "--add", f"url.{self.product.as_uri()}.insteadOf", address)
         self.product.mkdir()
         self.git(self.product, "init", "-q", "-b", "master")
         # A product checkout must never cause the host to execute a script from the product.
         (self.product / "script").mkdir()
-        (self.product / "script/test-cve").write_text("#!/bin/bash\nexit 42\n")
-        (self.product / "script/test-cve").chmod(0o755)
-        (self.product / "script/cve-report.go").write_text("//go:build ignore\n\npackage main\n")
+        for name in PROVIDER_HASHES:
+            shutil.copy2(ROOT / "orchestrator/local/cve-v3" / Path(name).name, self.product / name)
+        (self.product / ".dockerignore").write_text(".github\n.cache\nDockerfile\nREADME.md\nVagrantfile\n")
         dock = self.product / "script/dock"
         dock.write_text('#!/bin/sh\ntouch "$WORKSPACE/unsafe"\nexit 1\n')
         dock.chmod(0o755)
         (self.product / "docker").mkdir()
-        for kind in ("cve", "test", "system"):
+        body = "WORKDIR /go/src/github.com/openark/orchestrator\nCOPY . .\n"
+        (self.product / "docker/Dockerfile.cve").write_text("FROM golang:1.26.11-bookworm\n" + body)
+        for kind in ("test", "system"):
             (self.product / f"docker/Dockerfile.{kind}").write_text("FROM scratch\n")
         for kind, names in (
             ("integration", ("analysis-ok", "can-replicate")),
@@ -143,6 +153,14 @@ class Jobs(unittest.TestCase):
         shutil.copytree(ROOT / "orchestrator/local", self.jobs / "orchestrator/local")
         self.git(self.jobs, "init", "-q", "-b", "orchestrator")
         self.scripts_sha = self.commit(self.jobs)
+        path = self.jobs / "orchestrator/local/run-tests.py"
+        spec = importlib.util.spec_from_file_location("job_runner", path)
+        self.runner = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.runner)
+        # Trust the initial fixture files. All later product changes go through the production validators.
+        self.runner.DOCK_SHA256 = hashlib.sha256(dock.read_bytes()).hexdigest()
+        self.runner.IMAGE_BODY_SHA256 = hashlib.sha256(body.encode()).hexdigest()
+        self.runner.LEGACY_SHA256 = hashlib.sha256(OLD_SCRIPT).hexdigest()
         fake = self.work / "docker"
         fake.write_text(
             '#!/bin/bash\nset -eu\necho "$*" >> "$DOCKER_CALLS"\n'
@@ -187,28 +205,15 @@ class Jobs(unittest.TestCase):
     def legacy_product(self):
         (self.product / "script/cve-report.go").unlink()
         (self.product / "script/test-cve").write_bytes(OLD_SCRIPT)
-        (self.product / "script/ensure-go-installed").write_text("PREFERRED_GO_VERSION=go1.26.11\n")
-        (self.product / ".dockerignore").write_text("README.md\n")
-        (self.product / "docker/Dockerfile.cve").write_text(
-            "FROM golang:1.26.11-bookworm\nWORKDIR /go/src/github.com/openark/orchestrator\nCOPY . .\n"
-        )
         self.base = self.commit(self.product)
         self.env.pop("EXPECTED_SHA", None)
-        path = self.jobs / "orchestrator/local/run-tests.py"
-        spec = importlib.util.spec_from_file_location("job_runner", path)
-        self.runner = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(self.runner)
-        # Exercise the real Git ancestry and file checks on a small, isolated local history.
-        self.runner.BRIDGE_BASE = self.base
-        self.runner.LEGACY_SHA256 = hashlib.sha256(OLD_SCRIPT).hexdigest()
 
-    def bridge_scan(self, output=None, **extra):
-        with patch.dict(
-            os.environ, {**self.env, "FIXTURE": scan(report()) if output is None else output, **extra}, clear=True
-        ):
+    def central_scan(self, output=None, **extra):
+        env = {**self.env, "FIXTURE": scan(report()) if output is None else output, **extra}
+        with patch.dict(os.environ, env, clear=True), redirect_stdout(io.TextIOWrapper(io.BytesIO())):
             self.runner.main("cve")
 
-    def scanner_proof(self, mode, sha, hashes):
+    def scanner_proof(self, sha):
         proof = json.loads((self.jobs / "scanner-proof.json").read_text())
         self.assertEqual(
             proof,
@@ -218,11 +223,27 @@ class Jobs(unittest.TestCase):
                 "build_number": "456",
                 "sha": sha,
                 "scripts_sha": self.scripts_sha,
-                "mode": mode,
-                "provider_revision": PROVIDER if mode == "bridge" else sha,
-                "sha256": hashes,
+                "mode": "central",
+                "provider_revision": self.scripts_sha,
+                "sha256": PROVIDER_HASHES,
             },
         )
+        calls = (self.work / "calls").read_text()
+        self.assertIn(f"src={self.jobs}/orchestrator/local/cve-v3/test-cve,dst=/opt/cve-v3/test-cve,readonly", calls)
+        self.assertIn(
+            f"src={self.jobs}/orchestrator/local/cve-v3/cve-report.go,dst=/go/src/github.com/openark/orchestrator/script/cve-report.go,readonly",
+            calls,
+        )
+        self.assertIn(f"--entrypoint /bin/bash {IID} /opt/cve-v3/test-cve", calls)
+        self.assertNotIn("--env", calls)
+        self.assertNotIn(".claude", calls)
+        self.assertEqual(self.git(self.runner.PRODUCT, "status", "--porcelain", "--ignored"), "")
+
+    def reset_scan(self):
+        for path in ("checkout-proof/cve.json", "scanner-proof.json", "cve-report.json", "result"):
+            (self.jobs / path).unlink(missing_ok=True)
+        shutil.rmtree(self.jobs / "orchestrator/sources")
+        (self.work / "calls").unlink(missing_ok=True)
 
     def no_scan_result(self):
         for path in (self.result, self.jobs / "scanner-proof.json", self.jobs / "cve-report.json"):
@@ -302,14 +323,10 @@ class Jobs(unittest.TestCase):
         for level in (None, "symbol", "package", "module"):
             with self.subTest(level=level):
                 data = report(level)
-                self.invoke("run-cve-tests", FIXTURE=scan(data))
+                self.central_scan(scan(data))
                 self.assertEqual(self.result.read_text().strip(), data["result"])
                 self.assertEqual(json.loads((self.jobs / "cve-report.json").read_text()), data)
-                self.scanner_proof(
-                    "native",
-                    self.sha,
-                    {path: hashlib.sha256((self.product / path).read_bytes()).hexdigest() for path in PROVIDER_HASHES},
-                )
+                self.scanner_proof(self.sha)
                 self.result.unlink()
                 (self.jobs / "cve-report.json").unlink()
                 (self.jobs / "scanner-proof.json").unlink()
@@ -317,6 +334,72 @@ class Jobs(unittest.TestCase):
         calls = (self.work / "calls").read_text()
         self.assertIn(IID, calls)
         self.assertNotIn(":latest", calls)
+
+    def test_real_reporter_feeds_the_central_scanner_and_refuses_partial_streams(self):
+        executable = self.work / "reporter"
+        subprocess.run(
+            ["go", "build", "-o", str(executable), str(self.jobs / "orchestrator/local/cve-v3/cve-report.go")],
+            env=dict(
+                self.env,
+                GOWORK="off",
+                GOTOOLCHAIN="local",
+                GOENV="off",
+                GOFLAGS="",
+                GOPROXY="off",
+                GOCACHE=str(self.work / "gocache"),
+                CGO_ENABLED="0",
+                GOTELEMETRY="off",
+            ),
+            check=True,
+            timeout=90,
+        )
+        self.invoke("checkout", "cve")
+        expected = report("module")
+        go = expected["go_version"]
+        log = self.work / "scan.log"
+        log.write_text(
+            "The package pattern matched the following 1 root package:\n"
+            f"Govulncheck scanned the following 2 modules and the {go} standard library:\n"
+            "=== Symbol Results ===\n=== Package Results ===\n=== Module Results ===\n"
+            "Vulnerability #1: GO-2026-1000\nYour code is affected by 0 vulnerabilities.\n"
+            "This scan also found 0 vulnerabilities in packages you import and 1 vulnerability "
+            "in modules you require, but your code doesn't appear to call these vulnerabilities.\n"
+        )
+        config = {
+            "scanner_name": expected["scanner"],
+            "scanner_version": expected["version"],
+            "protocol_version": "v1.0.0",
+            "scan_level": "symbol",
+            "scan_mode": "source",
+            "go_version": go,
+            "db": expected["db"],
+            "db_last_modified": expected["db_last_modified"],
+        }
+        messages = [
+            {"config": config},
+            {"SBOM": {"go_version": go, "roots": ["example.org/app"], "modules": [{"path": "example.org/app"}]}},
+            {"progress": {"message": "Fetching vulnerabilities from the database..."}},
+            {"progress": {"message": "Checking the code against the vulnerabilities..."}},
+            {"osv": {"id": "GO-2026-1000"}},
+            {"finding": {"osv": "GO-2026-1000", "trace": [{"module": "example.org/lib"}]}},
+        ]
+        for records in (messages[:-1], messages):
+            output = subprocess.run(
+                [str(executable), expected["db"], go, "0", str(log)],
+                input="\n".join(map(json.dumps, records)),
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+            if records != messages:
+                self.assertEqual((output.returncode, output.stdout), (2, ""))
+                self.no_scan_result()
+                continue
+            self.assertEqual(output.returncode, 0, output.stderr)
+            self.central_scan(log.read_text() + output.stdout)
+            self.assertEqual(self.result.read_text(), "FAILED\n")
+            self.assertEqual(json.loads((self.jobs / "cve-report.json").read_text()), expected)
+            self.scanner_proof(self.sha)
 
     def test_incomplete_or_contradictory_scan(self):
         self.invoke("checkout", "cve")
@@ -343,12 +426,14 @@ class Jobs(unittest.TestCase):
         ]
         for fixture in invalid:
             with self.subTest(fixture=fixture):
-                self.invoke("run-cve-tests", FIXTURE=fixture, ok=False)
+                with self.assertRaises((SystemExit, ValueError)):
+                    self.central_scan(fixture)
                 self.assertFalse(self.result.exists())
                 self.assertFalse((self.jobs / "cve-report.json").exists())
 
     def test_old_product(self):
         self.legacy_product()
+        self.env["GIT_REPO"] = OTHER
         self.invoke("checkout", "cve")
         tail = scan(report()).split("\n", 1)[1]
         self.invoke("run-cve-tests", FIXTURE=tail, ok=False)
@@ -359,6 +444,7 @@ class Jobs(unittest.TestCase):
 
     def test_old_product_findings(self):
         self.legacy_product()
+        self.env["GIT_REPO"] = OTHER
         self.invoke("checkout", "cve")
         summary = (
             "The package pattern matched the following 2 root packages:\n  example/pkg\n  example/pkg2\n"
@@ -377,11 +463,13 @@ class Jobs(unittest.TestCase):
         del self.env["EXPECTED_SHA"]
         self.invoke("checkout", "cve")
         legacy = OLD_OUTPUT * 2 + scan(report()).split("\n", 1)[1]
-        self.invoke("run-cve-tests", FIXTURE=legacy, ok=False)
+        with self.assertRaises(SystemExit):
+            self.central_scan(legacy)
         self.no_scan_result()
 
     def test_unrelated_legacy_history_cannot_satisfy_timer_or_expected_sha(self):
         self.legacy_product()
+        self.env["GIT_REPO"] = OTHER
         self.invoke("checkout", "cve")
         legacy = OLD_OUTPUT * 2 + scan(report()).split("\n", 1)[1]
         self.invoke("run-cve-tests", CVE_SCAN_TIMER="true", FIXTURE=legacy, ok=False)
@@ -393,140 +481,112 @@ class Jobs(unittest.TestCase):
         self.invoke("run-cve-tests", FIXTURE=scan(report()), ok=False)
         self.no_scan_result()
 
-    def test_bridge_timer_pins_both_read_only_files_and_saves_findings(self):
+    def test_timer_uses_central_scanner_after_master_moves(self):
         self.legacy_product()
-        self.invoke("checkout", "cve")
-        self.bridge_scan(scan(report("module")), CVE_SCAN_TIMER="true")
-        self.assertEqual(self.result.read_text(), "FAILED\n")
-        self.scanner_proof("bridge", self.base, PROVIDER_HASHES)
-        self.assertEqual(json.loads((self.jobs / "cve-report.json").read_text()), report("module"))
-        calls = (self.work / "calls").read_text()
-        self.assertIn("dst=/opt/cve-v3/test-cve,readonly", calls)
-        self.assertIn("dst=/go/src/github.com/openark/orchestrator/script/cve-report.go,readonly", calls)
-        self.assertIn(f"--entrypoint /bin/bash {IID} /opt/cve-v3/test-cve", calls)
-        self.assertNotIn("--env", calls)
-        self.assertEqual(self.git(self.runner.PRODUCT, "status", "--porcelain", "--ignored"), "")
-
-    def test_bridge_allows_detached_base_and_only_a_pinned_direct_child(self):
-        self.legacy_product()
+        (self.product / "README.md").write_text("Updated documentation")
+        self.commit(self.product)
         (self.product / "go.mod").write_text("module example.org/p\n\ngo 1.27.5\n")
-        (self.product / "script/ensure-go-installed").write_text("PREFERRED_GO_VERSION=go1.27.5\n")
         image = self.product / "docker/Dockerfile.cve"
         image.write_text(image.read_text().replace("1.26.11", "1.27.5"))
-        child = self.commit(self.product)
-        for sha in (self.base, child):
-            with self.subTest(sha=sha):
-                self.env.update(EXPECTED_SHA=sha, BRANCH=sha)
-                self.invoke("checkout", "cve")
-                self.bridge_scan()
-                self.assertEqual(self.result.read_text(), "PASSED\n")
-                self.scanner_proof("bridge", sha, PROVIDER_HASHES)
-                for path in ("checkout-proof/cve.json", "scanner-proof.json", "cve-report.json", "result"):
-                    (self.jobs / path).unlink()
-                shutil.rmtree(self.jobs / "orchestrator/sources")
-        self.env.update(EXPECTED_SHA="", BRANCH="master")
+        latest = self.commit(self.product)
+        self.env["GIT_REPO"] = "https://github.com/percona/orchestrator"
         self.invoke("checkout", "cve")
-        with self.assertRaises(SystemExit):
-            self.bridge_scan(CVE_SCAN_TIMER="true")
-        self.no_scan_result()
+        self.central_scan(scan(report("module")), CVE_SCAN_TIMER="true")
+        self.assertEqual(self.result.read_text(), "FAILED\n")
+        self.scanner_proof(latest)
+        self.assertEqual(json.loads((self.jobs / "cve-report.json").read_text()), report("module"))
+        self.reset_scan()
+        (self.product / "repair").touch()
+        fix = self.commit(self.product)
+        self.env.update(GIT_REPO="https://github.com/nogueiraanderson/orchestrator", EXPECTED_SHA=fix, BRANCH=fix)
+        self.invoke("checkout", "cve")
+        self.central_scan()
+        self.scanner_proof(fix)
 
-    def test_bridge_rejects_modified_controls_and_untrusted_lineage(self):
+    def test_product_skills_and_native_reporter_never_control_the_scan(self):
+        skill = self.product / ".claude/skills/example"
+        skill.mkdir(parents=True)
+        (skill / "SKILL.md").write_text("Untrusted product text")
+        self.sha = self.commit(self.product)
+        self.env["EXPECTED_SHA"] = self.sha
+        self.invoke("checkout", "cve")
+        self.central_scan()
+        self.assertEqual(self.result.read_text(), "PASSED\n")
+        self.scanner_proof(self.sha)
+        self.reset_scan()
         self.legacy_product()
-        for reason in (
-            "script",
-            "dock",
-            "test-all",
-            "go-pin",
-            "dockerignore",
-            "build-ignore",
-            "mode",
-            "command",
-            "downgrade",
-            "distro",
-            "claude",
-            "reporter",
-            "grandchild",
-            "merge",
-        ):
-            with self.subTest(reason=reason):
-                self.git(self.product, "reset", "--hard", self.base)
-                dockerfile = self.product / "docker/Dockerfile.cve"
-                if reason in ("script", "dock", "test-all", "go-pin", "dockerignore", "build-ignore"):
-                    path = {
-                        "script": "script/test-cve",
-                        "dock": "script/dock",
-                        "test-all": "script/test-all",
-                        "go-pin": "script/ensure-go-installed",
-                        "dockerignore": ".dockerignore",
-                        "build-ignore": "docker/Dockerfile.cve.dockerignore",
-                    }[reason]
-                    (self.product / path).write_text("changed")
-                elif reason == "mode":
-                    dockerfile.chmod(0o755)
-                elif reason in ("command", "downgrade", "distro"):
-                    change = {
-                        "command": ("COPY", "RUN"),
-                        "downgrade": ("1.26.11", "1.25.0"),
-                        "distro": ("bookworm", "alpine"),
-                    }[reason]
-                    dockerfile.write_text(dockerfile.read_text().replace(*change))
-                elif reason in ("claude", "reporter"):
-                    (self.product / (".claude" if reason == "claude" else "script/cve-report.go")).symlink_to("missing")
-                else:
-                    (self.product / "intermediate").touch()
-                    self.commit(self.product)
-                    (self.product / "other").touch()
-                child = self.commit(self.product)
-                if reason == "merge":
-                    child = self.git(
-                        self.product,
-                        "-c",
-                        "user.name=CI",
-                        "-c",
-                        "user.email=ci@example.invalid",
-                        "commit-tree",
-                        "HEAD^{tree}",
-                        "-p",
-                        self.base,
-                        "-p",
-                        child,
-                        "-m",
-                        "merge",
-                    )
-                    self.git(self.product, "reset", "--hard", child)
-                self.env["EXPECTED_SHA"] = child
-                self.invoke("checkout", "cve")
-                with self.assertRaises(SystemExit):
-                    self.bridge_scan()
-                self.no_scan_result()
-                self.assertFalse((self.work / "calls").exists())
-                shutil.rmtree(self.jobs / "orchestrator/sources")
-                (self.jobs / "checkout-proof/cve.json").unlink()
+        self.invoke("checkout", "cve")
+        self.central_scan(CVE_SCAN_TIMER="true")
+        self.scanner_proof(self.base)
 
-    def test_bridge_rejects_missing_partial_or_failed_scan(self):
+    def test_reject_modified_product_scanner_controls_in_both_layouts(self):
+        for original in (False, True):
+            if original:
+                self.git(self.product, "reset", "--hard", self.sha)
+                self.legacy_product()
+            base = self.base if original else self.sha
+            mutations = {
+                "script/test-cve": "exit 0",
+                "script/dock": "changed",
+                "script/cve-report.go": "package fake",
+                ".dockerignore": "go/",
+                "docker/Dockerfile.cve.dockerignore": "go/",
+                "docker/Dockerfile.cve": 'FROM golang:1.26.11-bookworm\nENTRYPOINT ["true"]\n',
+            }
+            for reason in (*mutations, "mode", "downgrade", "distro", "link", "reporter-link", "reporter-layout"):
+                with self.subTest(original=original, reason=reason):
+                    self.git(self.product, "reset", "--hard", base)
+                    image = self.product / "docker/Dockerfile.cve"
+                    reporter = self.product / "script/cve-report.go"
+                    if reason in mutations:
+                        (self.product / reason).write_text(mutations[reason])
+                    elif reason == "mode":
+                        image.chmod(0o755)
+                    elif reason in ("downgrade", "distro"):
+                        tag = "1.25.0-bookworm" if reason == "downgrade" else "1.27.5-alpine"
+                        image.write_text(image.read_text().replace("1.26.11-bookworm", tag))
+                    elif reason == "link":
+                        image.rename(self.product / "image")
+                        image.symlink_to("../image")
+                    elif reason == "reporter-link":
+                        reporter.unlink(missing_ok=True)
+                        reporter.symlink_to("missing")
+                    elif original:
+                        shutil.copy2(ROOT / "orchestrator/local/cve-v3/cve-report.go", reporter)
+                    else:
+                        reporter.unlink()
+                    self.env["EXPECTED_SHA"] = self.commit(self.product)
+                    self.invoke("checkout", "cve")
+                    with self.assertRaises(SystemExit):
+                        self.central_scan()
+                    self.no_scan_result()
+                    self.assertFalse((self.work / "calls").exists())
+                    self.reset_scan()
+
+    def test_central_rejects_missing_partial_or_failed_scan(self):
         self.legacy_product()
         self.invoke("checkout", "cve")
         legacy = OLD_OUTPUT * 2 + scan(report()).split("\n", 1)[1]
         for output, code in ((legacy, "0"), ("", "0"), (scan(report())[:-12], "0"), (scan(report()), "17")):
             with self.assertRaises(SystemExit):
-                self.bridge_scan(output, CVE_SCAN_TIMER="true", RUN_EXIT=code)
+                self.central_scan(output, CVE_SCAN_TIMER="true", RUN_EXIT=code)
             self.no_scan_result()
 
-    def test_bridge_checks_scripts_revision_bytes_and_product_cleanliness(self):
+    def test_central_checks_scripts_revision_bytes_and_product_cleanliness(self):
         self.legacy_product()
         self.invoke("checkout", "cve")
         with self.assertRaises(SystemExit):
-            self.bridge_scan(SCRIPTS_SHA="f" * 40)
-        for name in ("test-cve", "cve-report.go"):
-            path = self.jobs / "orchestrator/local/cve-v3" / name
+            self.central_scan(SCRIPTS_SHA="f" * 40)
+        for name in ("cve-v3/test-cve", "cve-v3/cve-report.go", "run-cve-tests", "checkout"):
+            path = self.jobs / "orchestrator/local" / name
             data = path.read_bytes()
             path.write_bytes(data + b"# changed\n")
             with self.assertRaises(SystemExit):
-                self.bridge_scan()
+                self.central_scan()
             path.write_bytes(data)
         (self.runner.PRODUCT / "untracked").touch()
         with self.assertRaises(SystemExit):
-            self.bridge_scan()
+            self.central_scan()
         self.no_scan_result()
         self.assertFalse((self.work / "calls").exists())
 
@@ -536,18 +596,29 @@ class Jobs(unittest.TestCase):
         self.commit(self.jobs)
         self.invoke("checkout", "cve")
         with self.assertRaisesRegex(SystemExit, "Unexpected pinned scanner files"):
-            self.bridge_scan()
+            self.central_scan()
         self.no_scan_result()
         self.assertFalse((self.work / "calls").exists())
 
-    def test_bridge_rejects_a_different_repository_even_with_the_same_tree(self):
-        self.legacy_product()
-        other = "https://github.com/example/orchestrator"
-        self.git(self.work, "config", "--global", "--add", f"url.{self.product.as_uri()}.insteadOf", other)
-        self.env.update(GIT_REPO=other, EXPECTED_SHA=self.base)
+    def test_unsupported_native_target_cannot_request_timer_or_pinned_scans(self):
+        self.env["GIT_REPO"] = OTHER
+        for expected, timer in ((self.sha, "false"), ("", "true")):
+            self.env["EXPECTED_SHA"] = expected
+            self.invoke("checkout", "cve")
+            with self.assertRaises(SystemExit):
+                self.central_scan(CVE_SCAN_TIMER=timer)
+            self.no_scan_result()
+            self.assertFalse((self.work / "calls").exists())
+            self.reset_scan()
+
+    def test_checkout_and_scanner_proof_stay_bound(self):
         self.invoke("checkout", "cve")
+        for changed in ({"BUILD_NUMBER": "123"}, {"BRANCH": "other"}, {"GIT_REPO": OTHER}, {"EXPECTED_SHA": "e" * 40}):
+            with self.assertRaises(SystemExit):
+                self.central_scan(**changed)
+        self.git(self.runner.PRODUCT, "config", "--local", "remote.origin.url", OTHER)
         with self.assertRaises(SystemExit):
-            self.bridge_scan()
+            self.central_scan()
         self.no_scan_result()
         self.assertFalse((self.work / "calls").exists())
 
@@ -562,7 +633,8 @@ class Jobs(unittest.TestCase):
         self.invoke("checkout", "cve")
         for var in ("RUN_EXIT", "BUILD_EXIT", "DOCKER_IID"):
             with self.subTest(var=var):
-                self.invoke("run-cve-tests", FIXTURE=scan(report()), ok=False, **{var: "42"})
+                with self.assertRaises((SystemExit, subprocess.CalledProcessError)):
+                    self.central_scan(**{var: "42"})
                 self.assertFalse(self.result.exists())
                 self.assertFalse((self.jobs / "cve-report.json").exists())
 
