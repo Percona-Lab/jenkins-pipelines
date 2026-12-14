@@ -64,11 +64,12 @@ migration-from-crunchy-standby
 cert-management-policy
 cert-manager-tls
 custom-tls
-ldap-tls''', description: 'Tests that run alone on a cluster: they change CRDs, nodes, the cluster itself, or install cert-manager or the Crunchy operator')
+ldap-tls
+logical-replica''', description: 'Tests that run alone on a cluster: they change CRDs, nodes, the cluster itself, or install cert-manager or the Crunchy operator. logical-replica fails next to other tests (state broken instead of invalidated after a restore).')
         text(name: 'TEST_LOCKS', defaultValue: '''vault: pg-tde pg-tde-wal-encrypt start-from-backup-tde major-upgrade-17-to-18 major-upgrade-18-to-19 standby-pgbackrest standby-streaming
 chaos-mesh: operator-self-healing self-healing standby-pgbackrest standby-streaming''', description: 'One line per lock, "lock: test test ...". Tests holding the same lock never run at the same time on one cluster (shared Vault in the vault namespace, chaos-mesh CRDs).')
-        string(name: 'NUM_CLUSTERS', defaultValue: '3', description: 'Number of GKE clusters')
-        string(name: 'TESTS_PER_CLUSTER', defaultValue: '4', description: 'Tests running at the same time on each cluster. 1 gives the serial baseline.')
+        string(name: 'NUM_CLUSTERS', defaultValue: '12', description: 'Number of GKE clusters')
+        string(name: 'TESTS_PER_CLUSTER', defaultValue: '3', description: 'Tests running at the same time on each cluster. 1 gives the serial baseline.')
         string(name: 'SLOT_START_DELAY', defaultValue: '0', description: 'Seconds between the first test of each slot, so the startup load does not line up')
         choice(name: 'CLUSTER_LOAD', choices: ['YES', 'NO'], description: 'Sample kubectl top nodes during the run: load per test case in the Allure report, one line per cluster in the log')
         string(name: 'LOAD_HIGH_CPU', defaultValue: '90', description: 'Mark a cluster HIGH when its busiest node stays at this CPU % or more...')
