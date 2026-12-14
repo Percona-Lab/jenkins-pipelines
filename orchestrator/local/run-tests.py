@@ -1,5 +1,6 @@
 """Build only from the verified checkout. Run tests without executing a product script on the host."""
 
+import hashlib
 import json
 import os
 import re
@@ -15,24 +16,116 @@ DOCKERFILES = {"cve": "cve", "integration": "test", "system": "system"}
 LEVELS = ("symbol", "package", "module")
 COUNTERS = ("affecting_cves_cnt", "waring_package_cves_cnt", "waring_import_cves_cnt")
 
+# The two files in cve-v3 are byte copies of script/ at the reviewed product revision.
+# Remove this bridge when the native scanner and reporter reach Orchestrator master.
+BRIDGE_BASE = "058ede838be24a5166c8442ee4444f9e5e4b702d"
+BRIDGE_PROVIDER = "059c3b647e97bf89134b5791a1c79c1872f51ccb"
+BRIDGE_REPOS = (
+    "https://github.com/percona/orchestrator",
+    "https://github.com/nogueiraanderson/orchestrator",
+    "https://github.com/nogueiraanderson/orchestrator-staging",
+)
+LEGACY_SHA256 = "169d5c612c5c0516ec9ee89e930b23ad4eed17cb213177d36dc34c1837c28b91"
+BRIDGE_FILES = ROOT / "orchestrator/local/cve-v3"
+BRIDGE_HASHES = {
+    "script/test-cve": "4ff230ec7c08c97691662a3383bf59a591495b59c9939589b7aa0ba0075e93c6",
+    "script/cve-report.go": "a77e56925b4b08ea9c9de00a9efff5223471e1f519c38cca94ae4356f0a2e479",
+}
+
 
 def require(ok, message):
     if not ok:
         raise SystemExit(message)
 
 
+def git(root, *args):
+    return subprocess.check_output(["git", "--no-replace-objects", *args], cwd=root)
+
+
 def verify_source(kind):
     proof = json.loads((ROOT / "checkout-proof" / f"{kind}.json").read_text())
-    sha = subprocess.check_output(["git", "rev-parse", "--verify", "HEAD^{commit}"], cwd=PRODUCT, text=True).strip()
+    require(type(proof.get("schema")) is int and proof["schema"] == 1, "Unsupported checkout proof")
+    sha = git(PRODUCT, "rev-parse", "--verify", "HEAD^{commit}").decode().strip()
     require(proof["stage"] == kind and proof["sha"] == sha, "Product checkout changed after verification")
     expected = os.getenv("EXPECTED_SHA", "")
     require(proof["expected_sha"] == expected and (not expected or sha == expected), "Unexpected checkout proof")
     require(proof["build_number"] == os.environ["BUILD_NUMBER"], "Checkout proof belongs to another build")
-    dirty = subprocess.check_output(["git", "status", "--porcelain", "--ignored", "--untracked-files=all"], cwd=PRODUCT)
+    dirty = git(PRODUCT, "status", "--porcelain", "--ignored", "--untracked-files=all")
     require(not dirty, "Product checkout has local changes")
+    scripts = git(ROOT, "rev-parse", "--verify", "HEAD^{commit}").decode().strip()
+    require(scripts == proof["scripts_sha"] == os.getenv("SCRIPTS_SHA", scripts), "Pipeline checkout changed")
+    require(proof["repository"] == (os.getenv("GIT_REPO") or BRIDGE_REPOS[0] + ".git"), "Repository changed")
+    require(proof["branch"] == (os.getenv("BRANCH") or "master"), "Branch changed")
+    return proof
 
 
-def run_image(kind, scratch):
+def tracked(root, revision, name):
+    path = root / name
+    require(path.is_file() and path.resolve() == path, f"Missing or unsafe scanner input: {name}")
+    data = git(root, "show", f"{revision}:{name}")
+    require(data == path.read_bytes(), f"Scanner input changed: {name}")
+    return data
+
+
+def verify_bridge(sha):
+    require(not os.path.lexists(PRODUCT / ".claude"), "Unexpected product skill on the legacy scanner path")
+    script = tracked(PRODUCT, sha, "script/test-cve")
+    require(hashlib.sha256(script).hexdigest() == LEGACY_SHA256, "Unrecognized legacy scanner")
+    image = "docker/Dockerfile.cve"
+    controls = ("script", ".dockerignore", "docker/Dockerfile.cve.dockerignore")
+    changes = [BRIDGE_BASE, sha, "--", *controls]
+    require(not git(PRODUCT, "diff", "--summary", *changes, image), "Unexpected control file or mode change")
+    changed = git(PRODUCT, "diff", "--no-renames", "--name-only", "-z", *changes)
+    require(changed in (b"", b"script/ensure-go-installed\0"), "The legacy scan controls changed")
+    original = git(PRODUCT, "show", f"{BRIDGE_BASE}:{image}")
+    current = tracked(PRODUCT, sha, image)
+    tag, _, body = current.partition(b"\n")
+    version = re.fullmatch(rb"FROM golang:1\.([0-9]+)\.([0-9]+)-bookworm", tag)
+    require(
+        version and tuple(map(int, version.groups())) >= (26, 11) and body == original.partition(b"\n")[2],
+        "Unapproved change to the legacy scanner image",
+    )
+    if changed:
+        pin = "script/ensure-go-installed"
+        before = git(PRODUCT, "show", f"{BRIDGE_BASE}:{pin}")
+        go = b"1." + b".".join(version.groups())
+        allowed = before.replace(b"PREFERRED_GO_VERSION=go1.26.11\n", b"PREFERRED_GO_VERSION=go" + go + b"\n")
+        require(tracked(PRODUCT, sha, pin) == allowed, "Only the matching Go version pin may change")
+
+
+def scanner_proof(proof):
+    sha = proof["sha"]
+    expected = proof["expected_sha"]
+    native = os.path.lexists(PRODUCT / "script/cve-report.go")
+    if not native:
+        parent = git(PRODUCT, "show", "-s", "--format=%P", sha).decode().strip()
+        approved = any(proof["repository"] in (url, url + ".git") for url in BRIDGE_REPOS)
+        if not (approved and (sha == BRIDGE_BASE or (expected == sha and parent == BRIDGE_BASE))):
+            require(not expected and os.getenv("CVE_SCAN_TIMER") != "true", "No approved scanner for this revision")
+            return None
+        verify_bridge(sha)
+
+    digests = {}
+    for name in BRIDGE_HASHES:
+        if native:
+            data = tracked(PRODUCT, sha, name)
+        else:
+            path = (BRIDGE_FILES / Path(name).name).relative_to(ROOT)
+            data = tracked(ROOT, proof["scripts_sha"], path)
+        digests[name] = hashlib.sha256(data).hexdigest()
+    if native:
+        require(digests["script/test-cve"] != LEGACY_SHA256, "Legacy script with a native reporter")
+    else:
+        require(digests == BRIDGE_HASHES, "Unexpected pinned scanner files")
+    return {
+        **{key: proof[key] for key in ("schema", "stage", "build_number", "sha", "scripts_sha")},
+        "mode": "native" if native else "bridge",
+        "provider_revision": sha if native else BRIDGE_PROVIDER,
+        "sha256": digests,
+    }
+
+
+def run_image(kind, scratch, scanner=None):
     dockerfile = PRODUCT / "docker" / f"Dockerfile.{DOCKERFILES[kind]}"
     require(dockerfile.is_file() and dockerfile.resolve() == dockerfile, "Invalid Dockerfile")
     iid = scratch / "image.id"
@@ -46,6 +139,16 @@ def run_image(kind, scratch):
     if kind != "cve":
         run.extend(["--env", "RUN_TESTS=YES", "--env", "TARBALL_URL=" + os.getenv("PS_TARBALL", "")])
     command = []
+    if scanner and scanner["mode"] == "bridge":
+        # The signed script scans the product WORKDIR and runs ./script/cve-report.go explicitly.
+        # The reporter has a Go ignore build tag, so it adds no package to the scan.
+        for name, destination in (
+            ("test-cve", "/opt/cve-v3/test-cve"),
+            ("cve-report.go", "/go/src/github.com/openark/orchestrator/script/cve-report.go"),
+        ):
+            run.extend(["--mount", f"type=bind,src={BRIDGE_FILES / name},dst={destination},readonly"])
+        run.extend(["--entrypoint", "/bin/bash"])
+        command = ["/opt/cve-v3/test-cve"]
     if kind == "integration":
         # Older test-all scripts return only the docs status. Keep Dockerfile.test's
         # working directory and commands, but propagate each script failure.
@@ -150,7 +253,7 @@ def legacy_scan(text, counts, result):
         )
 
 
-def scan_result(text):
+def scan_result(text, *, require_report=False):
     lines = text.splitlines()
     require(len(lines) >= 5 and text.endswith("\n"), "Incomplete scan result")
     tail = lines[-4:]
@@ -167,7 +270,7 @@ def scan_result(text):
     require(match, "Missing final scan result")
     result = match.group(1)
     reports = [line for line in lines if line.startswith("CVE_REPORT")]
-    if not reports and not os.getenv("EXPECTED_SHA"):
+    if not reports and not require_report and not os.getenv("EXPECTED_SHA"):
         legacy_scan("\n".join(lines[:-4]), counts, result)
     else:
         require(len(reports) == 1 and reports[0].startswith("CVE_REPORT "), "Missing or duplicate CVE report")
@@ -255,11 +358,18 @@ def system_result(text):
 
 
 def main(kind):
-    verify_source(kind)
+    proof = verify_source(kind)
+    scanner = scanner_proof(proof) if kind == "cve" else None
     with tempfile.TemporaryDirectory() as work:
-        text = run_image(kind, Path(work))
-    parse = {"cve": scan_result, "integration": integration_result, "system": system_result}
-    result = parse[kind](text)
+        text = run_image(kind, Path(work), scanner)
+    if kind == "cve":
+        result = scan_result(text, require_report=scanner is not None)
+        if scanner:
+            with (ROOT / "scanner-proof.json").open("x", encoding="utf-8") as file:
+                json.dump(scanner, file, sort_keys=True)
+                file.write("\n")
+    else:
+        result = {"integration": integration_result, "system": system_result}[kind](text)
     path = Path(os.getenv("RESULT_FILE") or ROOT / f"{kind}-tests.result")
     with path.open("x", encoding="utf-8") as file:
         file.write(result + "\n")

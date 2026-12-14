@@ -6,7 +6,7 @@ def replay(String name, Map options = [:]) {
         CLOUD: 'Hetzner',
         GIT_REPO: 'https://github.com/percona/orchestrator',
         BRANCH: 'master',
-        EXPECTED_SHA: options.legacy ? '' : 'a' * 40,
+        EXPECTED_SHA: options.legacy || options.timer ? '' : 'a' * 40,
         JENKINS_SCRIPTS_REPO: options.repository ?: scripts,
         JENKINS_SCRIPTS_BRANCH: options.branch ?: 'orchestrator',
     ]
@@ -18,6 +18,10 @@ def replay(String name, Map options = [:]) {
     def ignore = { ignored = null -> }
     def steps = [
         params: params, env: env, scm: scm,
+        currentBuild: [getBuildCauses: { kind ->
+            assert kind == 'hudson.triggers.TimerTrigger$TimerTriggerCause'
+            options.timer ? [[cause:'timer']] : []
+        }],
         pipeline: passthrough, agent: passthrough, options: passthrough, stages: passthrough,
         steps: passthrough, script: passthrough, label: ignore, timeout: ignore, echo: ignore,
         copyArtifactPermission: ignore, skipDefaultCheckout: ignore, skipStagesAfterUnstable: ignore, buildDiscarder: ignore, logRotator: ignore,
@@ -36,6 +40,7 @@ def replay(String name, Map options = [:]) {
                 assert env.CVE_INPUT_REPOSITORY == params.GIT_REPO
                 assert env.CVE_INPUT_BRANCH == params.BRANCH
                 assert env.CVE_SCRIPTS_BRANCH == params.JENKINS_SCRIPTS_BRANCH
+                assert env.CVE_SCAN_TIMER == (options.timer ? 'true' : 'false')
             }
             calls << command.toString()
             if (command.endsWith("checkout ${options.wrong}")) {
@@ -46,7 +51,9 @@ def replay(String name, Map options = [:]) {
             assert args.followSymlinks == false && !args.allowEmptyArchive
             calls << "archive ${args.artifacts}".toString()
         },
-        fileExists: { path -> path == 'cve-report.json' && !options.noReport },
+        fileExists: { path ->
+            path == 'cve-report.json' ? !options.noReport : path == 'scanner-proof.json' && !options.noProof
+        },
         readFile: { path ->
             calls << "read ${path}".toString()
             options[path] ?: (path == 'cve-tests.result' ? 'PASSED' : 'SUCCESS')
@@ -67,7 +74,7 @@ def expected = { kind ->
     ['clean', 'scripts', "./orchestrator/local/checkout ${kind}".toString(),
      "archive checkout-proof/${kind}.json".toString(),
      "./orchestrator/local/run-${kind}-tests".toString()] +
-    (kind == 'cve' ? ['archive cve-report.json'] : []) + ["read ${kind}-tests.result".toString()]
+    (kind == 'cve' ? ['archive cve-report.json', 'archive scanner-proof.json'] : []) + ["read ${kind}-tests.result".toString()]
 }
 assert replay('cve-check') == [result: 'SUCCESS', calls: expected('cve')]
 assert replay('pipeline') == [result: 'SUCCESS', calls: expected('integration') + expected('system')]
@@ -88,8 +95,11 @@ assert moved.result == 'FAILURE' && moved.calls == expected('integration') + ['c
 def findings = replay('cve-check', ['cve-tests.result': 'FAILED'])
 assert findings.result == 'FAILURE' && findings.calls == expected('cve')
 assert replay('cve-check', [noReport: true]).result == 'FAILURE'
-assert replay('cve-check', [legacy: true, noReport: true]).result == 'SUCCESS'
-assert replay('cve-check', [legacy: true, noReport: true, 'cve-tests.result': 'WARNING']).result == 'UNSTABLE'
+assert replay('cve-check', [noProof: true]).result == 'FAILURE'
+assert replay('cve-check', [timer: true, noProof: true, noReport: true]).result == 'FAILURE'
+assert replay('cve-check', [timer: true, 'cve-tests.result': 'FAILED']) == findings
+assert replay('cve-check', [legacy: true, noReport: true, noProof: true]).result == 'SUCCESS'
+assert replay('cve-check', [legacy: true, noReport: true, noProof: true, 'cve-tests.result': 'WARNING']).result == 'UNSTABLE'
 assert replay('pipeline', ['integration-tests.result': 'FAILURE']).result == 'FAILURE'
 assert replay('pipeline', ['system-tests.result': 'UNSTABLE']).result == 'UNSTABLE'
 println 'Groovy replay passed for both pipelines, including all three checkout failures and changed scripts.'
