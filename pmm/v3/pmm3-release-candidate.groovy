@@ -419,8 +419,8 @@ Tarball AMD64 (GSSAPI) OL9: ${env.TARBALL_AMD64_DYNAMIC_OL9_URL}
 CVE Scan Reports: ${env.SCAN_REPORT_URL}
                       """
             script {
-                // Only an RC of the real release line gets the RC message with the sign-off list.
-                if (params.SUBMODULES_GIT_BRANCH == DEFAULT_BRANCH) {
+                // Only an RC of the real release line gets the RC message: main, or a rebuild from its release branch.
+                if (params.SUBMODULES_GIT_BRANCH == DEFAULT_BRANCH || params.SUBMODULES_GIT_BRANCH ==~ /pmm-\d+\.\d+\.\d+/) {
                     fireReleaseRoutine('rc-built', env.VERSION)
                 }
             }
