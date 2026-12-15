@@ -309,8 +309,8 @@ properties([
                     classpath: [],
                     sandbox: true,
                     script: '''
-                        if (product_to_test == "ps57") {
-                            return ["install", "upgrade", "major_upgrade", "kmip", "kms"]
+                        if (product_to_test == "ps_57") {
+                            return ["install", "upgrade", "major_upgrade"]
                         }
                         else if (product_to_test == "ps_80" || product_to_test == "ps_84" || product_to_test == "ps_97" || product_to_test == "ps_26" ) {
                             return ["install", "upgrade", "major_upgrade", "kmip", "kms"]
