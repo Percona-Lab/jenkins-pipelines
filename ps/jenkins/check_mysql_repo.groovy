@@ -214,6 +214,9 @@ pipeline {
                         }
                         stateBuild = stateBuild.previousBuild
                     }
+                    // Process New Tags reuses this file. Drop a leftover
+                    // from an earlier build before the copy.
+                    sh 'rm -f cpu-bug-cve.json'
                     def bugMapJob = params.BUG_MAP_JOB?.trim()
                     if (bugMapJob) {
                         copyArtifacts(
@@ -226,7 +229,6 @@ pipeline {
                         )
                         def mapHash = fileSha256('cpu-bug-cve.json')
                         if (mapHash) {
-                            writeFile file: 'MySQL.map-hash', text: mapHash + '\n'
                             def refresh = []
                             loadCveRev('MySQL.cve-rev').each { tag, item ->
                                 if (item.hash != mapHash) {
@@ -373,13 +375,15 @@ pipeline {
                     // Blank BUG_MAP_JOB leaves the CVE column out.
                     // null means this build started before the parameter
                     // existed, so use the default job.
+                    // Reuse the map copied in Check MySQL Repos. A second
+                    // lastSuccessful() can see a newer map than the hash
+                    // already used to build MySQL.refresh.
                     def bugMapJob = params.BUG_MAP_JOB
                     if (bugMapJob == null) {
                         bugMapJob = 'check-oracle-cpu'
                     }
                     bugMapJob = bugMapJob.trim()
-                    if (bugMapJob) {
-                        sh 'rm -f cpu-bug-cve.json'
+                    if (bugMapJob && !fileExists('cpu-bug-cve.json')) {
                         copyArtifacts(
                             projectName: bugMapJob,
                             selector: lastSuccessful(),
@@ -389,10 +393,7 @@ pipeline {
                             fingerprintArtifacts: false
                         )
                     }
-                    def mapHash = fileExists('MySQL.map-hash') ? readFile('MySQL.map-hash').trim() : ''
-                    if (!mapHash) {
-                        mapHash = fileSha256('cpu-bug-cve.json')
-                    }
+                    def mapHash = fileSha256('cpu-bug-cve.json')
                     def revisions = loadCveRev('MySQL.cve-rev')
 
                     // Define version patterns to track
