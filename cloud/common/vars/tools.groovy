@@ -443,7 +443,7 @@ void kubectlDeleteTestNamespaces(String kubeconfig, String testName) {
         "TEST_NAME=${testName}",
         "KUBECONFIG=${kubeconfig}"
     ]) {
-        sh '''
+        sh label: "Delete the namespaces of ${testName}", script: '''
             set +e
 
             if [ ! -s "$KUBECONFIG" ] || ! kubectl get --raw='/healthz' --request-timeout=5s >/dev/null 2>&1; then
@@ -483,7 +483,7 @@ void kubectlDeleteClusterWideOperator(String kubeconfig, String operatorNamespac
         "KUBECONFIG=${kubeconfig}",
         "OPERATOR_NS=${operatorNamespace}"
     ]) {
-        sh '''
+        sh label: "Delete the cluster-wide operator in ${operatorNamespace}", script: '''
             set +e
             kubectl delete namespace "$OPERATOR_NS" --ignore-not-found --timeout=120s
             kubectl delete clusterrolebinding service-account-percona-server-mongodb-operator --ignore-not-found --request-timeout=30s
@@ -502,7 +502,7 @@ Boolean kubectlHasCertManager(String kubeconfig) {
 // The operator issues its own certificates only without cert-manager.
 void kubectlDeleteCertManager(String kubeconfig) {
     withEnv(["KUBECONFIG=${kubeconfig}"]) {
-        sh '''
+        sh label: 'Delete cert-manager if a test left it', script: '''
             set +e
             if ! kubectl get namespace cert-manager --request-timeout=10s >/dev/null 2>&1 \
                 && [ -z "$(kubectl get crd -l app.kubernetes.io/instance=cert-manager -o name --request-timeout=10s 2>/dev/null)" ]; then
@@ -536,7 +536,7 @@ void startNodeMetricsSampler(String kubeconfig, String samplesFile, Integer inte
         "ADMIT_MEMORY=${admitMemoryPercent}"
     ]) {
         // JENKINS_NODE_COOKIE and BUILD_ID keep Jenkins from killing the loop when this step ends.
-        sh '''
+        sh label: 'Start the cluster load sampler', script: '''
             rm -f "$LOAD_SAMPLES" "$LOAD_SAMPLES.pid" "$LOAD_SAMPLES.unschedulable" "$LOAD_SAMPLES.busy"
             touch "$LOAD_SAMPLES" "$LOAD_SAMPLES.unschedulable"
             JENKINS_NODE_COOKIE=dontKillMe BUILD_ID=dontKillMe nohup bash "$LOAD_SAMPLES.sh" </dev/null >/dev/null 2>&1 &
@@ -614,10 +614,13 @@ END {
 // The start guard state the sampler wrote after its last sample: "free", a reason to wait,
 // "unknown" without node samples, or null when there is no recent state. A sample cycle can take
 // two kubectl timeouts (20s each) longer than the interval.
-String clusterBusyState(String samplesFile, Integer intervalSeconds) {
-    def state = ''
+// known: the state line a wait step already read (waitForSlotChange), to skip another Read file step.
+String clusterBusyState(String samplesFile, Integer intervalSeconds, String known = null) {
+    def state = known ?: ''
     try {
-        state = readFile("${samplesFile}.busy").trim()
+        if (!known) {
+            state = readFile("${samplesFile}.busy").trim()
+        }
     } catch (org.jenkinsci.plugins.workflow.steps.FlowInterruptedException exc) {
         throw exc
     } catch (ignored) {
@@ -631,7 +634,7 @@ String clusterBusyState(String samplesFile, Integer intervalSeconds) {
 
 void stopNodeMetricsSampler(String samplesFile) {
     withEnv(["LOAD_SAMPLES=${samplesFile}"]) {
-        sh '''
+        sh label: 'Stop the cluster load sampler', script: '''
             if [ -f "$LOAD_SAMPLES.pid" ]; then
                 kill "$(cat "$LOAD_SAMPLES.pid")" 2>/dev/null || true
                 rm -f "$LOAD_SAMPLES.pid"
@@ -684,6 +687,7 @@ END {
 Map clusterLoadSummary(String samplesFile, Map limits, def from = 0, def to = 0) {
     def awkFile = "${samplesFile}.awk"
     def output = sh(
+        label: 'Summarize the cluster load',
         script: """
             if [ ! -s '${samplesFile}' ]; then echo samples=0; exit 0; fi
             awk -v cpu_limit=${limits.cpu} -v mem_limit=${limits.memory} \
@@ -715,7 +719,7 @@ void addClusterLoadToAllure(String resultsDir, String samplesFile, Map limits) {
         "MEM_LIMIT=${limits.memory}",
         "INTERVAL=${limits.interval}"
     ]) {
-        sh '''
+        sh label: "Add the cluster load to the Allure results in ${resultsDir}", script: '''
             [ -s "$LOAD_SAMPLES" ] || exit 0
             for result in "$RESULTS"/*-result.json; do
                 [ -f "$result" ] || continue
@@ -759,7 +763,7 @@ void addClusterLoadToAllure(String resultsDir, String samplesFile, Map limits) {
 void labelAllureResults(String resultsDir, String marker, String host, String thread, String loadWait = '') {
     try {
         withEnv(["RESULTS=${resultsDir}", "MARKER=${marker}", "LABEL_HOST=${host}", "LABEL_THREAD=${thread}", "LOAD_WAIT=${loadWait ?: ''}"]) {
-            sh '''
+            sh label: "Label the Allure results in ${resultsDir}", script: '''
                 [ -d "$RESULTS" ] && [ -f "$MARKER" ] || exit 0
                 find "$RESULTS" -maxdepth 1 -name '*-result.json' -newer "$MARKER" | while read -r result; do
                     # excluded: Allure groups a retry with its earlier attempts only when their parameters match.
