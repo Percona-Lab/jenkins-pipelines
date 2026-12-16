@@ -5,9 +5,7 @@
     description: |
         Do not edit this job through the web!
     triggers:
-      - timed: |
-          TZ=CET
-          0 12 * * 1
+      - timed: "0 12 * * 1"
     pipeline-scm:
         scm:
           - git:
