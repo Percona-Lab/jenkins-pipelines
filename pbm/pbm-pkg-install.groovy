@@ -16,7 +16,7 @@ pipeline {
         choice(
             name: 'PLATFORM',
             description: 'For what platform (OS) need to test',
-            choices: pdmdbOperatingSystems('8.0')
+            choices: pdmdbOperatingSystems('9.0')
         )
         choice(
             name: 'install_repo',
@@ -29,7 +29,7 @@ pipeline {
         )
         string(
             defaultValue: 'psmdb-80',
-            description: 'PSMDB for testing. Valid values: psmdb-80, psmdb-83, psmdb-70',
+            description: 'PSMDB for testing. Valid values: psmdb-80, psmdb-83, psmdb-70, psmdb-90',
             name: 'psmdb_to_test')
         string(
             defaultValue: '1.6.0',
