@@ -4,6 +4,7 @@
 import argparse
 import difflib
 import json
+import os
 import re
 import subprocess
 import sys
@@ -35,6 +36,36 @@ DOCKER_HUB_PREFIXES = (
     "docker.io/",
     "index.docker.io/",
     "registry-1.docker.io/",
+)
+
+GITHUB_API = "https://api.github.com"
+HELM_CHARTS_REPO = "percona/percona-helm-charts"
+POST_RELEASE_TAG_REPOS = (
+    ("percona-docker", "percona/percona-docker"),
+    ("jenkins-pipelines", "Percona-Lab/jenkins-pipelines"),
+)
+DOCS_RELEASE_NOTES_URLS = {
+    "psmdb": "https://docs.percona.com/percona-operator-for-mongodb/latest/RN/index.html",
+    "pxc": "https://docs.percona.com/percona-operator-for-xtradb-cluster/latest/ReleaseNotes/index.html",
+    "ps": "https://docs.percona.com/percona-operator-for-mysql/latest/ReleaseNotes/index.html",
+    "pg": "https://docs.percona.com/percona-operator-for-postgresql/latest/ReleaseNotes/index.html",
+}
+OPERATORHUB_REPOS = (
+    (
+        "community-operators-prod",
+        "redhat-openshift-ecosystem/community-operators-prod",
+        "",
+    ),
+    (
+        "certified-operators",
+        "redhat-openshift-ecosystem/certified-operators",
+        "-certified",
+    ),
+    (
+        "k8s-operatorhub",
+        "k8s-operatorhub/community-operators",
+        "",
+    ),
 )
 
 
@@ -313,7 +344,23 @@ def collect_images(tree: Any) -> Set[str]:
     return set(collect_images_with_paths(tree).values())
 
 
-def check_images(cr_path: Path, values_path: Path) -> Tuple[List[str], Set[str]]:
+def collect_init_images(tree: Any) -> Set[str]:
+    found: Set[str] = set()
+    if isinstance(tree, list):
+        for value in tree:
+            found |= collect_init_images(value)
+    elif isinstance(tree, dict):
+        for key, value in tree.items():
+            if key == "initImage" and isinstance(value, str) and value:
+                found.add(value)
+            else:
+                found |= collect_init_images(value)
+    return found
+
+
+def check_images(
+    cr_path: Path, values_path: Path, version: Optional[str] = None
+) -> Tuple[List[str], Set[str]]:
     log("Images", f"operator cr.yaml: {cr_path}")
     log("Images", f"helm values.yaml: {values_path}")
     if not cr_path.exists():
@@ -323,8 +370,10 @@ def check_images(cr_path: Path, values_path: Path) -> Tuple[List[str], Set[str]]
         log("Images", "values.yaml is missing")
         return [f"Missing values.yaml in Helm charts repo: {values_path}"], set()
 
-    operator_images = collect_images(load_yaml_docs(cr_path))
-    helm_images = collect_images(load_yaml_docs(values_path))
+    cr_docs = load_yaml_docs(cr_path)
+    values_docs = load_yaml_docs(values_path)
+    operator_images = collect_images(cr_docs)
+    helm_images = collect_images(values_docs)
     only_operator = sorted(operator_images - helm_images)
     only_helm = sorted(helm_images - operator_images)
     log_list("Images", "cr.yaml", sorted(operator_images))
@@ -340,6 +389,22 @@ def check_images(cr_path: Path, values_path: Path) -> Tuple[List[str], Set[str]]
         f"Image '{image}' is used in Helm values.yaml but not found in cr.yaml"
         for image in only_helm
     )
+
+    cr_init_images = collect_init_images(cr_docs)
+    helm_init_images = collect_init_images(values_docs)
+    if cr_init_images and helm_init_images and cr_init_images != helm_init_images:
+        errors.append(
+            f"initImage differs between cr.yaml ({sorted(cr_init_images)}) "
+            f"and Helm values.yaml ({sorted(helm_init_images)})"
+        )
+    if version:
+        for source, init_images in (("cr.yaml", cr_init_images), ("Helm values.yaml", helm_init_images)):
+            for init_image in sorted(init_images):
+                if not init_image.endswith(f":{version}"):
+                    errors.append(
+                        f"initImage '{init_image}' in {source} does not match release version {version}"
+                    )
+
     return errors, operator_images | helm_images
 
 
@@ -423,9 +488,29 @@ def check_vs_recommended(
 
 
 def fetch_json(url: str) -> Any:
-    request = Request(url, headers={"Accept": "application/json", "User-Agent": "confirm-release"})
+    headers = {"Accept": "application/json", "User-Agent": "confirm-release"}
+    if url.startswith(f"{GITHUB_API}/"):
+        headers["Accept"] = "application/vnd.github+json"
+        token = os.environ.get("GITHUB_TOKEN")
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
+    request = Request(url, headers=headers)
     with urlopen(request, timeout=30) as response:
         return json.load(response)
+
+
+def fetch_release_cr_images(abbrev: str, version: str) -> Set[str]:
+    repo = OPERATOR_REPOSITORIES[abbrev]
+    url = f"https://raw.githubusercontent.com/percona/{repo}/v{version}/deploy/cr.yaml"
+    log("VS post", f"GET {url}")
+    try:
+        request = Request(url, headers={"User-Agent": "confirm-release"})
+        with urlopen(request, timeout=30) as response:
+            docs = [doc for doc in yaml.safe_load_all(response.read()) if doc is not None]
+        return collect_images(docs)
+    except (HTTPError, URLError, TimeoutError, yaml.YAMLError) as exc:
+        log("VS post", f"could not load cr.yaml from tag v{version}: {exc}")
+        return set()
 
 
 def check_live_vs(
@@ -453,6 +538,14 @@ def check_live_vs(
         return [f"{environment} endpoint has no data for {abbrev}-operator {version}: {url}"]
 
     recommended = collect_recommended_images(payload)
+    if not recommended:
+        log(section, "endpoint returned no recommended images")
+        return [f"{environment} endpoint has no recommended images for {abbrev}-operator {version}: {url}"]
+
+    if not images:
+        log_list(section, "recommended images", sorted(recommended))
+        return []
+
     missing = images_missing_from_recommended(images, recommended)
     log_recommended_comparison(section, images, recommended, missing)
     return [
@@ -474,52 +567,205 @@ def docker_hub_tag(namespace: str, repository: str, tag: str) -> Tuple[bool, Opt
     return True, payload.get("digest"), None
 
 
-def check_bundle_image(
-    namespace: str, abbrev: str, version: str
+def check_docker_hub_image(
+    namespace: str, abbrev: str, tag: str, kind: str
 ) -> Tuple[List[str], List[str], Optional[str], str]:
     repository = OPERATOR_REPOSITORIES[abbrev]
-    tag = f"{version}-community-bundle"
     image = f"{namespace}/{repository}:{tag}"
     exists, digest, request_error = docker_hub_tag(namespace, repository, tag)
-    log("Bundle", f"{image}: exists={exists} digest={digest or '(none)'}")
+    log(kind, f"{image}: exists={exists} digest={digest or '(none)'}")
     errors = []
     details = []
     if request_error:
-        log("Bundle", f"{image}: {request_error}")
+        log(kind, f"{image}: {request_error}")
         errors.append(request_error)
     elif not exists:
-        errors.append(f"Bundle image does not exist: {image}")
+        errors.append(f"{kind} does not exist: {image}")
     elif not digest:
-        errors.append(f"Docker Hub did not return a digest for bundle image: {image}")
+        errors.append(f"Docker Hub did not return a digest for {kind.lower()}: {image}")
     else:
         details.append(f"{image} digest {digest}")
     return errors, details, digest if exists else None, image
 
 
-def check_bundle_digests(
+def check_bundle_image(
+    namespace: str, abbrev: str, version: str
+) -> Tuple[List[str], List[str], Optional[str], str]:
+    return check_docker_hub_image(
+        namespace, abbrev, f"{version}-community-bundle", "Bundle image"
+    )
+
+
+def check_operator_image(
+    namespace: str, abbrev: str, version: str
+) -> Tuple[List[str], List[str], Optional[str], str]:
+    return check_docker_hub_image(namespace, abbrev, version, "Operator image")
+
+
+def check_git_tag(repo: str, tag: str) -> Tuple[List[str], List[str]]:
+    api_url = f"{GITHUB_API}/repos/{repo}/git/ref/tags/{tag}"
+    web_url = f"https://github.com/{repo}/releases/tag/{tag}"
+    log("Git Tag", f"GET {api_url}")
+    try:
+        fetch_json(api_url)
+    except HTTPError as exc:
+        if exc.code == 404:
+            log("Git Tag", f"{repo}: tag '{tag}' not found")
+            return [f"Tag '{tag}' not found in {repo}: {web_url}"], []
+        log("Git Tag", f"{repo}: HTTP {exc.code}")
+        return [f"GitHub API returned HTTP {exc.code} for {repo} tag '{tag}'"], []
+    except (URLError, TimeoutError, json.JSONDecodeError) as exc:
+        log("Git Tag", f"{repo}: request failed: {exc}")
+        return [f"GitHub API request failed for {repo} tag '{tag}': {exc}"], []
+    log("Git Tag", f"{repo}: found tag '{tag}'")
+    return [], [web_url]
+
+
+def check_docs_release_notes(abbrev: str, version: str) -> Tuple[List[str], List[str]]:
+    url = DOCS_RELEASE_NOTES_URLS[abbrev]
+    log("Docs", f"GET {url}")
+    try:
+        request = Request(url, headers={"User-Agent": "confirm-release"})
+        with urlopen(request, timeout=30) as response:
+            body = response.read().decode("utf-8", errors="replace")
+    except HTTPError as exc:
+        log("Docs", f"HTTP {exc.code}")
+        return [f"Documentation release notes returned HTTP {exc.code}: {url}"], []
+    except (URLError, TimeoutError) as exc:
+        log("Docs", f"request failed: {exc}")
+        return [f"Documentation release notes request failed ({url}): {exc}"], []
+
+    if not re.search(rf"(?<![\d.]){re.escape(version)}(?![\d.])", body):
+        log("Docs", f"version {version} not found on {url}")
+        return [f"Version {version} is not listed in documentation release notes: {url}"], []
+
+    log("Docs", f"version {version} found on {url}")
+    return [], [url]
+
+
+def check_image_digests(
     lab_image: str,
     lab_digest: Optional[str],
     prod_image: str,
     prod_digest: Optional[str],
+    kind: str,
 ) -> Tuple[List[str], List[str], Optional[str]]:
     if not lab_digest or not prod_digest:
-        reason = "one or both bundle images are missing a digest"
-        log("Bundle", f"digest comparison skipped: {reason}")
+        reason = f"one or both {kind.lower()}s are missing a digest"
+        log(kind, f"digest comparison skipped: {reason}")
         return [], [], reason
 
     if lab_digest != prod_digest:
-        log("Bundle", f"digests differ: {lab_digest} vs {prod_digest}")
+        log(kind, f"digests differ: {lab_digest} vs {prod_digest}")
         return (
             [
-                f"Bundle image digests differ: {lab_image}={lab_digest}, "
+                f"{kind} digests differ: {lab_image}={lab_digest}, "
                 f"{prod_image}={prod_digest}"
             ],
             [],
             None,
         )
 
-    log("Bundle", f"digests match: {lab_digest}")
-    return [], [f"Both bundle images use digest {lab_digest}"], None
+    log(kind, f"digests match: {lab_digest}")
+    return [], [f"Both {kind.lower()}s use digest {lab_digest}"], None
+
+
+def check_operatorhub_bundle(
+    repo: str, dir_suffix: str, abbrev: str, version: str
+) -> Tuple[List[str], List[str]]:
+    operator_dir = f"{OPERATOR_REPOSITORIES[abbrev]}{dir_suffix}"
+    path = f"operators/{operator_dir}/{version}"
+    api_url = f"{GITHUB_API}/repos/{repo}/contents/{path}?ref=main"
+    web_url = f"https://github.com/{repo}/tree/main/{path}"
+    log("OperatorHub", f"GET {api_url}")
+    try:
+        payload = fetch_json(api_url)
+    except HTTPError as exc:
+        if exc.code == 404:
+            log("OperatorHub", f"{repo}: bundle not found at {path}")
+            return [f"Bundle not found in {repo}: {web_url}"], []
+        log("OperatorHub", f"{repo}: HTTP {exc.code}")
+        return [f"GitHub API returned HTTP {exc.code} for {repo} ({path})"], []
+    except (URLError, TimeoutError, json.JSONDecodeError) as exc:
+        log("OperatorHub", f"{repo}: request failed: {exc}")
+        return [f"GitHub API request failed for {repo} ({path}): {exc}"], []
+
+    if not isinstance(payload, list) or not payload:
+        log("OperatorHub", f"{repo}: empty or non-directory at {path}")
+        return [f"Bundle directory is empty or invalid in {repo}: {web_url}"], []
+
+    log("OperatorHub", f"{repo}: found {len(payload)} entries at {path}")
+    return [], [web_url]
+
+
+def check_github_release(
+    repo: str, tag: str, section: str
+) -> Tuple[List[str], List[str]]:
+    api_url = f"{GITHUB_API}/repos/{repo}/releases/tags/{tag}"
+    log(section, f"GET {api_url}")
+    try:
+        payload = fetch_json(api_url)
+    except HTTPError as exc:
+        if exc.code == 404:
+            log(section, f"{repo}: release '{tag}' not found")
+            return [f"Release '{tag}' is not published in {repo}"], []
+        log(section, f"{repo}: HTTP {exc.code} for '{tag}'")
+        return [f"GitHub API returned HTTP {exc.code} checking release '{tag}' in {repo}"], []
+    except (URLError, TimeoutError, json.JSONDecodeError) as exc:
+        log(section, f"{repo}: request failed for '{tag}': {exc}")
+        return [f"GitHub API request failed checking release '{tag}' in {repo}: {exc}"], []
+
+    if not isinstance(payload, dict):
+        return [f"Unexpected GitHub API response checking release '{tag}' in {repo}"], []
+    if payload.get("draft"):
+        log(section, f"{repo}: release '{tag}' is a draft")
+        return [f"Release '{tag}' in {repo} is still a draft"], []
+    if payload.get("prerelease"):
+        log(section, f"{repo}: release '{tag}' is a prerelease")
+        return [f"Release '{tag}' in {repo} is marked as prerelease"], []
+
+    release_url = payload.get("html_url") or f"https://github.com/{repo}/releases/tag/{tag}"
+    log(section, f"{repo}: release '{tag}' is published ({release_url})")
+    return [], [f"{tag}: {release_url}"]
+
+
+def check_operator_release(abbrev: str, version: str) -> Tuple[List[str], List[str]]:
+    repo = f"percona/{OPERATOR_REPOSITORIES[abbrev]}"
+    return check_github_release(repo, f"v{version}", "Operator Release")
+
+
+def check_helm_chart_releases(abbrev: str, version: str) -> Tuple[List[str], List[str]]:
+    api_url = f"{GITHUB_API}/repos/{HELM_CHARTS_REPO}/contents/charts?ref=main"
+    log("Helm Releases", f"GET {api_url}")
+    try:
+        entries = fetch_json(api_url)
+    except HTTPError as exc:
+        log("Helm Releases", f"HTTP {exc.code} listing charts")
+        return [f"GitHub API returned HTTP {exc.code} listing charts in {HELM_CHARTS_REPO}"], []
+    except (URLError, TimeoutError, json.JSONDecodeError) as exc:
+        log("Helm Releases", f"request failed listing charts: {exc}")
+        return [f"GitHub API request failed listing charts in {HELM_CHARTS_REPO}: {exc}"], []
+
+    charts = sorted(
+        entry["name"]
+        for entry in (entries if isinstance(entries, list) else [])
+        if isinstance(entry, dict)
+        and entry.get("type") == "dir"
+        and entry.get("name", "").startswith(f"{abbrev}-")
+    )
+    log_list("Helm Releases", "related charts", charts)
+    if not charts:
+        return [f"No charts matching '{abbrev}-*' found in {HELM_CHARTS_REPO}"], []
+
+    errors: List[str] = []
+    details: List[str] = []
+    for chart in charts:
+        chart_errors, chart_details = check_github_release(
+            HELM_CHARTS_REPO, f"{chart}-{version}", "Helm Releases"
+        )
+        errors.extend(chart_errors)
+        details.extend(chart_details)
+    return errors, details
 
 
 def parse_readme_row(line: str) -> Optional[Tuple[str, str]]:
@@ -866,6 +1112,34 @@ def probe_lines(container: Dict[str, Any]) -> List[str]:
     ]
 
 
+def volume_type(volume: Optional[Dict[str, Any]]) -> str:
+    if not isinstance(volume, dict):
+        return "unknown"
+    keys = [key for key in volume if key != "name"]
+    return ",".join(sorted(keys)) if keys else "unknown"
+
+
+def mount_lines(pod_spec: Dict[str, Any], container: Dict[str, Any]) -> List[str]:
+    volumes_by_name = {
+        vol["name"]: vol
+        for vol in (pod_spec.get("volumes") or [])
+        if isinstance(vol, dict) and vol.get("name")
+    }
+    mounts = sorted(
+        (
+            entry.get("mountPath", ""),
+            volume_type(volumes_by_name.get(entry.get("name", ""))),
+            bool(entry.get("readOnly", False)),
+        )
+        for entry in (container.get("volumeMounts") or [])
+        if isinstance(entry, dict) and entry.get("mountPath")
+    )
+    return [
+        f"volumeMount: {path} (type={vtype}, readOnly={read_only})"
+        for path, vtype, read_only in mounts
+    ]
+
+
 def deployment_lines(deployment: Dict[str, Any], container: Dict[str, Any]) -> List[str]:
     pod_spec = deployment.get("spec", {}).get("template", {}).get("spec", {})
     namespace = deployment.get("metadata", {}).get("namespace")
@@ -878,6 +1152,7 @@ def deployment_lines(deployment: Dict[str, Any], container: Dict[str, Any]) -> L
         *env_lines(container, namespace),
         *port_lines(container),
         *probe_lines(container),
+        *mount_lines(pod_spec, container),
         f"resources: {compact(container.get('resources') or {})}",
         f"securityContext: {compact(container.get('securityContext') or {})}",
         f"pod securityContext: {compact(pod_spec.get('securityContext') or {})}",
@@ -1016,28 +1291,53 @@ def print_section(
         print(diff)
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(
-        description="Check an operator release against Helm charts and version service"
-    )
-    parser.add_argument("abbrev", help="Operator abbreviation: pxc, psmdb, ps, or pg")
-    parser.add_argument("version", help="Operator version, for example 1.20.0")
-    parser.add_argument("operator_repo_dir")
-    parser.add_argument("helm_repo_dir")
-    parser.add_argument("vs_nonprod_repo_dir")
-    parser.add_argument("vs_prod_repo_dir")
-    args = parser.parse_args()
+def check_charts(helm_dir: Path, abbrev: str, version: str) -> List[str]:
+    errors: List[str] = []
+    for chart_name in (f"{abbrev}-operator", f"{abbrev}-db"):
+        chart_dir = helm_dir / "charts" / chart_name
+        chart_yaml = chart_dir / "Chart.yaml"
+        log("Charts", f"{chart_name}: {chart_yaml}")
+        if not chart_yaml.exists():
+            errors.append(f"Missing Chart.yaml in Helm chart '{chart_name}': {chart_yaml}")
+            continue
+        docs = load_yaml_docs(chart_yaml)
+        meta = docs[0] if docs and isinstance(docs[0], dict) else {}
+        chart_version = str(meta.get("version") or "")
+        app_version = str(meta.get("appVersion") or "")
+        if chart_version != version:
+            errors.append(
+                f"Helm chart '{chart_name}' Chart.yaml version is '{chart_version}', expected '{version}'"
+            )
+        if app_version and app_version != version:
+            errors.append(
+                f"Helm chart '{chart_name}' Chart.yaml appVersion is '{app_version}', expected '{version}'"
+            )
 
+    db_chart = helm_dir / "charts" / f"{abbrev}-db"
+    if db_chart.exists():
+        log("Charts", f"rendering {db_chart}")
+        try:
+            docs = render_helm_template(db_chart)
+            if not docs:
+                errors.append(f"Helm chart '{abbrev}-db' rendered no Kubernetes manifests")
+        except RuntimeError as exc:
+            errors.append(f"Failed to render Helm chart '{abbrev}-db': {exc}")
+
+    return errors
+
+
+def run_pre_release(args: argparse.Namespace) -> int:
     operator_dir = Path(args.operator_repo_dir)
     helm_dir = Path(args.helm_repo_dir)
     db_chart = helm_dir / "charts" / f"{args.abbrev}-db"
-    log("confirm-release", f"{args.abbrev} {args.version}")
+    log("confirm-release", f"{args.abbrev} {args.version} (pre)")
     log("confirm-release", f"operator repo: {operator_dir}")
     log("confirm-release", f"helm repo: {helm_dir}")
 
     crd_errors, crd_diffs = check_crds(operator_dir, helm_dir, args.abbrev)
+    chart_errors = check_charts(helm_dir, args.abbrev, args.version)
     image_errors, images = check_images(
-        operator_dir / "deploy" / "cr.yaml", db_chart / "values.yaml"
+        operator_dir / "deploy" / "cr.yaml", db_chart / "values.yaml", args.version
     )
     readme_errors = check_readme_images(
         db_chart / "values.yaml", db_chart / "README.md"
@@ -1050,54 +1350,32 @@ def main() -> int:
     vs_prod_errors, vs_prod_skip = check_vs_recommended(
         images, Path(args.vs_prod_repo_dir) / "sources" / vs_name, "VS prod"
     )
-    vs_dev_endpoint_errors = check_live_vs(
-        images,
-        args.abbrev,
-        args.version,
-        "development",
-        VS_ENDPOINTS["development"],
-    )
-    vs_prod_endpoint_errors = check_live_vs(
-        images,
-        args.abbrev,
-        args.version,
-        "production",
-        VS_ENDPOINTS["production"],
-    )
     rbac_errors, rbac_diffs = check_rbac(operator_dir, helm_dir, args.abbrev)
     deployment_errors, deployment_diffs = check_deployment(
         operator_dir, helm_dir, args.abbrev
     )
-    lab_errors, lab_details, lab_digest, lab_image = check_bundle_image(
+    lab_errors, lab_details, _, _ = check_bundle_image(
         "perconalab", args.abbrev, args.version
-    )
-    prod_errors, prod_details, prod_digest, prod_image = check_bundle_image(
-        "percona", args.abbrev, args.version
-    )
-    bundle_digest_errors, bundle_digest_details, bundle_digest_skip = check_bundle_digests(
-        lab_image, lab_digest, prod_image, prod_digest
     )
 
     all_errors = (
         crd_errors
+        + chart_errors
         + image_errors
         + readme_errors
         + vs_nonprod_errors
         + vs_prod_errors
-        + vs_dev_endpoint_errors
-        + vs_prod_endpoint_errors
         + rbac_errors
         + deployment_errors
         + lab_errors
-        + prod_errors
-        + bundle_digest_errors
     )
 
     print("=" * 80)
-    print(f"Confirm release: {args.abbrev} {args.version}")
+    print(f"Confirm release (pre): {args.abbrev} {args.version}")
     print("=" * 80)
     print_group("HELM / OPERATOR")
     print_section("CRDs", crd_errors, crd_diffs)
+    print_section("Charts (Chart.yaml & db template)", chart_errors)
     print_section("Images (cr.yaml vs values.yaml)", image_errors)
     print_section("README (values.yaml vs README.md)", readme_errors)
     print_section("RBAC", rbac_errors, rbac_diffs)
@@ -1112,16 +1390,9 @@ def main() -> int:
             print(f"\nVersion Service {label}: SKIPPED ({skip_reason})")
         else:
             print_section(f"Version Service {label}", errors)
-    print_section("Version Service Endpoint (development)", vs_dev_endpoint_errors)
-    print_section("Version Service Endpoint (production)", vs_prod_endpoint_errors)
 
     print_group("DOCKER HUB")
     print_section("Bundle Images (perconalab)", lab_errors, details=lab_details)
-    print_section("Bundle Images (percona)", prod_errors, details=prod_details)
-    if bundle_digest_skip:
-        print(f"\nBundle Images (digests): SKIPPED ({bundle_digest_skip})")
-    else:
-        print_section("Bundle Images (digests)", bundle_digest_errors, details=bundle_digest_details)
 
     print_group("RESULT")
     if all_errors:
@@ -1132,6 +1403,182 @@ def main() -> int:
     suffix = " (with skipped checks, see above)" if skipped else ""
     print(f"RESULT: IN SYNC{suffix}")
     return 0
+
+
+def run_post_release(args: argparse.Namespace) -> int:
+    log("confirm-release", f"{args.abbrev} {args.version} (post)")
+
+    release_images = fetch_release_cr_images(args.abbrev, args.version)
+    vs_dev_endpoint_errors = check_live_vs(
+        release_images,
+        args.abbrev,
+        args.version,
+        "development",
+        VS_ENDPOINTS["development"],
+    )
+    vs_prod_endpoint_errors = check_live_vs(
+        release_images,
+        args.abbrev,
+        args.version,
+        "production",
+        VS_ENDPOINTS["production"],
+    )
+
+    op_lab_errors, op_lab_details, op_lab_digest, op_lab_image = check_operator_image(
+        "perconalab", args.abbrev, args.version
+    )
+    op_prod_errors, op_prod_details, op_prod_digest, op_prod_image = check_operator_image(
+        "percona", args.abbrev, args.version
+    )
+    op_digest_errors, op_digest_details, op_digest_skip = check_image_digests(
+        op_lab_image, op_lab_digest, op_prod_image, op_prod_digest, "Operator image"
+    )
+    lab_errors, lab_details, lab_digest, lab_image = check_bundle_image(
+        "perconalab", args.abbrev, args.version
+    )
+    prod_errors, prod_details, prod_digest, prod_image = check_bundle_image(
+        "percona", args.abbrev, args.version
+    )
+    bundle_digest_errors, bundle_digest_details, bundle_digest_skip = check_image_digests(
+        lab_image, lab_digest, prod_image, prod_digest, "Bundle image"
+    )
+
+    operatorhub_results = [
+        (label, *check_operatorhub_bundle(repo, suffix, args.abbrev, args.version))
+        for label, repo, suffix in OPERATORHUB_REPOS
+    ]
+    operator_release_errors, operator_release_details = check_operator_release(
+        args.abbrev, args.version
+    )
+    helm_release_errors, helm_release_details = check_helm_chart_releases(
+        args.abbrev, args.version
+    )
+    post_tag = f"{args.abbrev}-operator-{args.version}"
+    git_tag_results = [
+        (label, *check_git_tag(repo, post_tag))
+        for label, repo in POST_RELEASE_TAG_REPOS
+    ]
+    docs_errors, docs_details = check_docs_release_notes(args.abbrev, args.version)
+
+    all_errors = (
+        vs_dev_endpoint_errors
+        + vs_prod_endpoint_errors
+        + op_lab_errors
+        + op_prod_errors
+        + op_digest_errors
+        + lab_errors
+        + prod_errors
+        + bundle_digest_errors
+        + [err for _, errs, _ in operatorhub_results for err in errs]
+        + operator_release_errors
+        + helm_release_errors
+        + [err for _, errs, _ in git_tag_results for err in errs]
+        + docs_errors
+    )
+
+    print("=" * 80)
+    print(f"Confirm release (post): {args.abbrev} {args.version}")
+    print("=" * 80)
+
+    print_group("VERSION SERVICE")
+    print_section("Version Service Endpoint (development)", vs_dev_endpoint_errors)
+    print_section("Version Service Endpoint (production)", vs_prod_endpoint_errors)
+
+    print_group("DOCKER HUB")
+    print_section("Operator Images (perconalab)", op_lab_errors, details=op_lab_details)
+    print_section("Operator Images (percona)", op_prod_errors, details=op_prod_details)
+    if op_digest_skip:
+        print(f"\nOperator Images (digests): SKIPPED ({op_digest_skip})")
+    else:
+        print_section(
+            "Operator Images (digests)",
+            op_digest_errors,
+            details=op_digest_details,
+        )
+    print_section("Bundle Images (perconalab)", lab_errors, details=lab_details)
+    print_section("Bundle Images (percona)", prod_errors, details=prod_details)
+    if bundle_digest_skip:
+        print(f"\nBundle Images (digests): SKIPPED ({bundle_digest_skip})")
+    else:
+        print_section(
+            "Bundle Images (digests)",
+            bundle_digest_errors,
+            details=bundle_digest_details,
+        )
+
+    print_group("OPERATORHUB BUNDLES")
+    for label, errors, details in operatorhub_results:
+        print_section(f"OperatorHub ({label})", errors, details=details)
+
+    print_group("GITHUB RELEASES")
+    print_section(
+        "GitHub Release (operator)",
+        operator_release_errors,
+        details=operator_release_details,
+    )
+    print_section(
+        "GitHub Release (helm charts)",
+        helm_release_errors,
+        details=helm_release_details,
+    )
+
+    print_group("GIT TAGS")
+    for label, errors, details in git_tag_results:
+        print_section(f"Git Tag ({label})", errors, details=details)
+
+    print_group("DOCUMENTATION")
+    print_section("Documentation (release notes)", docs_errors, details=docs_details)
+
+    print_group("RESULT")
+    if all_errors:
+        print(f"RESULT: OUT OF SYNC ({len(all_errors)} issue(s) found)")
+        return 1
+
+    print("RESULT: IN SYNC")
+    return 0
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(
+        description="Check an operator release against Helm charts and version service"
+    )
+    parser.add_argument(
+        "--stage",
+        choices=("pre", "post"),
+        default="pre",
+        help="Release stage to verify: pre (default) or post",
+    )
+    parser.add_argument(
+        "abbrev",
+        choices=sorted(OPERATOR_REPOSITORIES),
+        help="Operator abbreviation: pxc, psmdb, ps, or pg",
+    )
+    parser.add_argument("version", help="Operator version, for example 1.20.0")
+    parser.add_argument("operator_repo_dir", nargs="?")
+    parser.add_argument("helm_repo_dir", nargs="?")
+    parser.add_argument("vs_nonprod_repo_dir", nargs="?")
+    parser.add_argument("vs_prod_repo_dir", nargs="?")
+    args = parser.parse_args()
+
+    if args.stage == "post":
+        return run_post_release(args)
+
+    missing_dirs = [
+        name
+        for name in (
+            "operator_repo_dir",
+            "helm_repo_dir",
+            "vs_nonprod_repo_dir",
+            "vs_prod_repo_dir",
+        )
+        if not getattr(args, name)
+    ]
+    if missing_dirs:
+        parser.error(
+            f"the following arguments are required for --stage pre: {', '.join(missing_dirs)}"
+        )
+
+    return run_pre_release(args)
 
 
 if __name__ == "__main__":
