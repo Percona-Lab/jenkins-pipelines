@@ -71,6 +71,15 @@ properties([
             defaultValue: true,
             description: 'Also dispatch the pmm-qa nightly-test-suite workflow',
             name: 'RUN_GH_NIGHTLY_SUITE'),
+        booleanParam(
+            defaultValue: false,
+            description: 'Set by pmm3-release-candidate for an RC of the release: tell the release Routine about it',
+            name: 'NOTIFY_RELEASE_ROUTINE'),
+        string(
+            defaultValue: '',
+            description: 'The pmm3-release-candidate build under test, set with NOTIFY_RELEASE_ROUTINE',
+            name: 'RC_BUILD_URL',
+            trim: true),
     ]),
 ])
 
@@ -243,6 +252,8 @@ timestamps {
     def serverImage = params.DOCKER_VERSION.trim()
     def imageTag = serverImage.split(':')[1]
     def isRc = imageTag.contains('-rc')
+    // A branch run of pmm-qa is someone's experiment, never the release's evidence.
+    def notifyRelease = isRc && params.NOTIFY_RELEASE_ROUTINE && params.PMM_QA_GIT_BRANCH == 'main'
     def version = imageTag.split('-rc')[0]
     def installRepo = isRc ? 'testing' : 'experimental'
     def amiId = params.AMI_ID
@@ -525,7 +536,7 @@ timestamps {
                             # The Investigator is fired below for every red group; claim them so
                             # nobody starts a second investigation on the same group.
                             jq --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '{run_id, claims: [
-                                .jobs | map(select(.result == "failure" or .result == "cancelled") | .group) | unique[]
+                                .jobs | map(select(.result == "failure" or .result == "cancelled" or .result == "timed_out") | .group) | unique[]
                                 | {by: "Investigator routine", at: $at, suites: [.]}]}' report.json > claims.json
                             if [ "${PMM_QA_GIT_BRANCH}" = main ] && [ "$(jq '.claims | length' claims.json)" -gt 0 ]; then
                                 pmm-qa/nightly/ci/publish_report.sh claims.json
@@ -572,7 +583,10 @@ timestamps {
                               (isRc ? "\n\nThis is PMM ${version} RC testing. When every finding is published, post exactly this one line, " +
                                       "nothing else, with \"\${CLAUDE_PLUGIN_ROOT}/scripts/slack-bot.sh\" post '#qa-automation' -\n" +
                                       "  PMM ${version} RC investigation finished: <N> test bug, <N> setup bug, <N> product bug, " +
-                                      "<N> unstable. Report: ${reportUrl}" : ''),
+                                      "<N> unstable. Report: ${reportUrl}" : '') +
+                              (notifyRelease ? "\n\nThen hand the triage to the release: run /pmm-release:release-orchestrator " +
+                                      "with exactly this block:\n<routine-fire-payload>\nstage: rc-triaged\nversion: ${version}\n" +
+                                      "build: ${env.BUILD_URL}\nrc_build: ${params.RC_BUILD_URL}\n</routine-fire-payload>" : ''),
                     ]).toString()
                     withCredentials([
                         string(credentialsId: 'INVESTIGATOR_ROUTINE_ID', variable: 'ROUTINE_ID'),
@@ -599,26 +613,8 @@ timestamps {
             }
         }
 
-        if (isRc && params.PMM_QA_GIT_BRANCH == 'main') {
-            def nodeLabel = params.USE_ONDEMAND ? 'cli-ondemand' : 'cli'
-            node(nodeLabel) { fireReleaseRoutine('rc-tested', version) }
-            // Capped so the next nightly (no concurrent builds) does not queue behind a slow Investigator.
-            def triaged = totalBad == 0
-            for (int i = 0; i < 18 && !triaged; i++) {
-                // Also lets GitHub Pages serve the claims published above before the first read.
-                sleep(time: 10, unit: 'MINUTES')
-                node(nodeLabel) {
-                    def open = sh(returnStdout: true, script: "curl -fsS --max-time 30 " +
-                        "\"https://percona.github.io/pmm-qa/nightly/reports/${reportId}.json?t=\$(date +%s)\" | " +
-                        "jq '[.claims // [] | .[] | select(.by == \"Investigator routine\")] | length' || true").trim()
-                    triaged = open == '0'
-                }
-            }
-            if (triaged) {
-                node(nodeLabel) { fireReleaseRoutine('rc-triaged', version) }
-            } else {
-                echo 'The Investigator has not finished in 3 hours; the next release Routine run reads the report.'
-            }
+        if (notifyRelease) {
+            node(params.USE_ONDEMAND ? 'cli-ondemand' : 'cli') { fireReleaseRoutine('rc-tested', version, params.RC_BUILD_URL) }
         }
     }
 }

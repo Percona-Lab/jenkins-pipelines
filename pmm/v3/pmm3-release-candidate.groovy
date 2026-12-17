@@ -394,6 +394,10 @@ pipeline {
                                 string(name: 'PMM_CLIENT_TARBALL_OL8', value: env.TARBALL_AMD64_DYNAMIC_OL8_URL.trim()),
                                 string(name: 'PMM_CLIENT_TARBALL_OL9', value: env.TARBALL_AMD64_DYNAMIC_OL9_URL.trim()),
                                 booleanParam(name: 'USE_ONDEMAND', value: true),
+                                // The same branches that fire rc-built: other RCs must not move the release's steps.
+                                booleanParam(name: 'NOTIFY_RELEASE_ROUTINE', value: params.SUBMODULES_GIT_BRANCH == DEFAULT_BRANCH ||
+                                    params.SUBMODULES_GIT_BRANCH ==~ /pmm-\d+\.\d+\.\d+/),
+                                string(name: 'RC_BUILD_URL', value: env.BUILD_URL),
                             ]
                         echo "[rc-tests] Release Candidate testing queued for ${env.VERSION}."
                     } catch (Throwable e) {
