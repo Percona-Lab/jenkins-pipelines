@@ -16,6 +16,25 @@ library changelog: false, identifier: 'lib@hetzner', retriever: modernSCM([
 // The repo's jenkins/README.md describes the keys and credentials. Parameters reach the shell steps as environment
 // variables, never interpolated into the script text.
 
+// the host tools the percona-valkey-wolfi scripts need (every other tool runs in a pinned container); the agents are
+// ephemeral, so they are installed on every run when missing
+void installHostTools() {
+    sh '''
+        missing=""
+        for t in make git curl python3; do command -v "$t" > /dev/null || missing="$missing $t"; done
+        [ -z "$missing" ] && exit 0
+        echo "installing:$missing"
+        if command -v apt-get > /dev/null; then
+            sudo apt-get update -qq
+            sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq make git curl python3
+        elif command -v dnf > /dev/null; then
+            sudo dnf install -y -q make git curl python3
+        else
+            sudo yum install -y -q make git curl python3
+        fi
+    '''
+}
+
 void cleanUpWS() {
     // melange and apko leave root-owned files in the workspace
     sh 'sudo rm -rf ./* ./.[!.]* || true'
@@ -97,6 +116,7 @@ pipeline {
                         slackNotify("#releases-ci", "#00FF00",
                             "[${JOB_NAME}]: starting Valkey Wolfi ${params.SERIES} release build - [${BUILD_URL}]")
                         cleanUpWS()
+                        installHostTools()
                         checkout([$class: 'GitSCM', branches: [[name: params.GIT_BRANCH]],
                             userRemoteConfigs: [[url: params.GIT_REPO]],
                             extensions: [[$class: 'CloneOption', shallow: false, noTags: false]]])
@@ -200,6 +220,7 @@ pipeline {
             options { timeout(time: 2, unit: 'HOURS') }
             steps {
                 cleanUpWS()
+                installHostTools()
                 checkout([$class: 'GitSCM', branches: [[name: env.BUILD_COMMIT]],
                     userRemoteConfigs: [[url: params.GIT_REPO]]])
                 unstash 'published'
