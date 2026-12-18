@@ -8,6 +8,12 @@
 // Usage (in a stage post/always, before the junit step for sbom-junit.xml):
 //   runSbomChecks(product: 'pxb')
 //   runSbomChecks(product: 'ps', testFile: 'pytest-tests/test_ps_sbom.py')
+//   runSbomChecks(product: 'pxb', failureResult: 'UNSTABLE')
+//
+// failureResult is what a failing check or tool install makes the build and
+// stage: FAILURE by default (the package jobs). The binary tarball jobs pass
+// UNSTABLE, so an SBOM finding is reported without turning the build red or
+// stopping what the job triggers on success.
 //
 // Settings default to the job environment, where the jobs set them from their
 // parameters: SBOM_EXTERNAL_TOOLS, SBOM_VULN_MODE, SBOM_EXPECTED_PLATFORMS.
@@ -29,6 +35,10 @@ def call(Map args = [:]) {
     def externalTools = args.get('externalTools', env.SBOM_EXTERNAL_TOOLS).toString() == 'true'
     def vulnMode = args.get('vulnMode', env.SBOM_VULN_MODE ?: 'warn').toString()
     def expectedPlatforms = args.get('expectedPlatforms', env.SBOM_EXPECTED_PLATFORMS ?: '').toString()
+    def failureResult = args.get('failureResult', 'FAILURE').toString()
+    if (!(failureResult in ['FAILURE', 'UNSTABLE'])) {
+        error("runSbomChecks: failureResult must be FAILURE or UNSTABLE (got ${failureResult})")
+    }
 
     // Tools are installed once, on this agent -- not on every target, where they
     // needed per-AMI workarounds and a 1.4 GB trivy database each. A failed
@@ -39,7 +49,7 @@ def call(Map args = [:]) {
     // the cyclonedx download too, and every platform then failed for both.
     if (externalTools) {
         if (vulnMode != 'off') {
-            catchError(buildResult: 'FAILURE', stageResult: 'FAILURE') {
+            catchError(buildResult: failureResult, stageResult: failureResult) {
                 // 'binary', not the default auto-detect: on a Debian agent that
                 // picks the APT path, which sets up a package repo via
                 // lsb_release and fails on a minimal image.
@@ -47,7 +57,7 @@ def call(Map args = [:]) {
                 sh 'trivy --version'
             }
         }
-        catchError(buildResult: 'FAILURE', stageResult: 'FAILURE') {
+        catchError(buildResult: failureResult, stageResult: failureResult) {
             // rm first, and no "|| true": a failed download or checksum must
             // not leave an older binary behind. The pinned release goes to a
             // temp file and is installed only once its SHA256 matches.
@@ -74,10 +84,10 @@ def call(Map args = [:]) {
         }
     }
 
-    // A failing check fails the build, but the caller's junit step still
+    // A failing check sets failureResult, but the caller's junit step still
     // publishes. The test file binds the product; SBOM_FETCHED keeps only the
     // collections whose manifest names it.
-    catchError(buildResult: 'FAILURE', stageResult: 'FAILURE') {
+    catchError(buildResult: failureResult, stageResult: failureResult) {
         sh """
             . virtenv/bin/activate
             export SBOM_FETCHED='*_sbom.zip'
