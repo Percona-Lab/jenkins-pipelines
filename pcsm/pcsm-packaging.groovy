@@ -1,4 +1,4 @@
-library changelog: false, identifier: "lib@master", retriever: modernSCM([
+library changelog: false, identifier: "lib@PCSM-401", retriever: modernSCM([
     $class: 'GitSCMSource',
     remote: 'https://github.com/Percona-Lab/jenkins-pipelines.git'
 ])
@@ -63,17 +63,17 @@ pipeline {
             }
          }
     }
-    post {
-        success {
-            slackNotify("#mongodb_autofeed", "#00FF00", "[${JOB_NAME}]: package tests for PCSM with ${MONGODB_COMMUNITY.toBoolean() ? 'MongoDB Community Edition' : 'PSMDB'} Version(${MONGODB_VERSION}) finished succesfully - [${BUILD_URL}]")
-        }
-        failure {
-            slackNotify("#mongodb_autofeed", "#FF0000", "[${JOB_NAME}]: package tests for PCSM with ${MONGODB_COMMUNITY.toBoolean() ? 'MongoDB Community Edition' : 'PSMDB'} Version(${MONGODB_VERSION}) failed - [${BUILD_URL}]")
-        }
-        always {
-            script {
-                moleculeParallelPostDestroy(pcsmOperatingSystems(), moleculeDir)
-            }
-        }
-    }
+//    post {
+//        success {
+//            slackNotify("#mongodb_autofeed", "#00FF00", "[${JOB_NAME}]: package tests for PCSM with ${MONGODB_COMMUNITY.toBoolean() ? 'MongoDB Community Edition' : 'PSMDB'} Version(${MONGODB_VERSION}) finished succesfully - [${BUILD_URL}]")
+//        }
+//        failure {
+//            slackNotify("#mongodb_autofeed", "#FF0000", "[${JOB_NAME}]: package tests for PCSM with ${MONGODB_COMMUNITY.toBoolean() ? 'MongoDB Community Edition' : 'PSMDB'} Version(${MONGODB_VERSION}) failed - [${BUILD_URL}]")
+//        }
+//        always {
+//            script {
+//                moleculeParallelPostDestroy(pcsmOperatingSystems(), moleculeDir)
+//            }
+//        }
+//    }
 }
