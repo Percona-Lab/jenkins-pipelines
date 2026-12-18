@@ -394,6 +394,10 @@ pipeline {
                                 string(name: 'PMM_CLIENT_TARBALL_OL8', value: env.TARBALL_AMD64_DYNAMIC_OL8_URL.trim()),
                                 string(name: 'PMM_CLIENT_TARBALL_OL9', value: env.TARBALL_AMD64_DYNAMIC_OL9_URL.trim()),
                                 booleanParam(name: 'USE_ONDEMAND', value: true),
+                                // The same branches that fire rc-built: other RCs must not move the release's steps.
+                                booleanParam(name: 'NOTIFY_RELEASE_ROUTINE', value: params.SUBMODULES_GIT_BRANCH == DEFAULT_BRANCH ||
+                                    params.SUBMODULES_GIT_BRANCH ==~ /pmm-\d+\.\d+\.\d+/),
+                                string(name: 'RC_BUILD_URL', value: env.BUILD_URL),
                             ]
                         echo "[rc-tests] Release Candidate testing queued for ${env.VERSION}."
                     } catch (Throwable e) {
@@ -419,8 +423,8 @@ Tarball AMD64 (GSSAPI) OL9: ${env.TARBALL_AMD64_DYNAMIC_OL9_URL}
 CVE Scan Reports: ${env.SCAN_REPORT_URL}
                       """
             script {
-                // Only an RC of the real release line gets the RC message with the sign-off list.
-                if (params.SUBMODULES_GIT_BRANCH == DEFAULT_BRANCH) {
+                // Only an RC of the real release line gets the RC message: main, or a rebuild from its release branch.
+                if (params.SUBMODULES_GIT_BRANCH == DEFAULT_BRANCH || params.SUBMODULES_GIT_BRANCH ==~ /pmm-\d+\.\d+\.\d+/) {
                     fireReleaseRoutine('rc-built', env.VERSION)
                 }
             }
