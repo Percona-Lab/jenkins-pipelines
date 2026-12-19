@@ -1013,6 +1013,12 @@ pipeline {
     environment {
         pro = "no"
         IIT_BILLING_TAG="${product_to_test}_package_testing"
+        // test_prep.yml re-downloads /package-testing on the remote from
+        // TESTING_BRANCH/TESTING_GIT_ACCOUNT (lookup('env',...), default master /
+        // Percona-QA). Forward the BRANCH/git_repo build params so the copy pytest
+        // runs matches the one cloned on the controller, instead of always master.
+        TESTING_BRANCH = "${BRANCH}"
+        TESTING_GIT_ACCOUNT = "${git_repo.split('/')[0]}"
     }
 
     stages {
