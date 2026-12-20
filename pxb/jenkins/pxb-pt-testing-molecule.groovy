@@ -1,7 +1,7 @@
 
-    library changelog: false, identifier: "lib@master", retriever: modernSCM([
+    library changelog: false, identifier: "lib@pxb-pkg-test-ps80-eol-creds", retriever: modernSCM([
         $class: 'GitSCMSource',
-        remote: 'https://github.com/Percona-Lab/jenkins-pipelines.git'
+        remote: 'https://github.com/kaushikpuneet07/jenkins-pipelines.git'
     ])
 
 
@@ -299,14 +299,10 @@ def moleculeParallelTestPXBALL(allOS, operatingSystems, moleculeDir) {
                                         osList = osList.findAll { !it.endsWith('-arm') }
                                     }
 
-                                    if (REPO_TYPE == 'PRO') {
-                                        withCredentials([usernamePassword(credentialsId: 'PS_PRIVATE_REPO_ACCESS', passwordVariable: 'PASSWORD', usernameVariable: 'USERNAME')]) {
-                                            script {
-                                                moleculeParallelTestPXBALL(pxbAllOS, osList, "molecule/pxb-package-testing/")
-                                            }
-                                        }
-                                    }
-                                    else {
+                                    // USERNAME/PASSWORD are needed for PRO repos and also for the
+                                    // PS 8.0 EOL private repo (pxb_80, and pxb_84 major_upgrade which
+                                    // installs PS 8.0 first), so bind them regardless of REPO_TYPE.
+                                    withCredentials([usernamePassword(credentialsId: 'PS_PRIVATE_REPO_ACCESS', passwordVariable: 'PASSWORD', usernameVariable: 'USERNAME')]) {
                                         moleculeParallelTestPXBALL(pxbAllOS, osList, "molecule/pxb-package-testing/")
                                     }
 
