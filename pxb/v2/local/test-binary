@@ -7,6 +7,7 @@
 #      XTRABACKUP_TARGET
 #      XTRABACKUP_TARGET_VERSION
 #      BOOTSTRAP_URL
+#      SERVER_TARBALL_URL
 #      WITH_AZURITE
 
 set -o errexit
@@ -16,13 +17,11 @@ rm -fr ${WORKDIR_ABS}/PXB
 mkdir -p ${WORKDIR_ABS}/PXB
 
 function errmsg {
-cat <<-EOF | tee ${WORKDIR_ABS}/test_results.subunit
-time: $(date +%Y-%m-%d) $(date +%H:%M:%S)
-test: Compilation & Test run for this flavour(${XTRABACKUP_TARGET}) is masked as its not supported on selected platform
-time: $(date +%Y-%m-%d) $(date +%H:%M:%S)
-success: Compilation & Test run for this flavour(${XTRABACKUP_TARGET}) is masked as its not supported on selected platform
+cat <<-EOF | tee ${WORKDIR_ABS}/junit.xml
+<testsuite errors="0" failures="0" name="" tests="1" time="0.000">
+<testcase classname="" name="Compilation &amp; Test run for this flavour(${XTRABACKUP_TARGET}) is masked as its not supported on selected platform" time="0.000"/>
+</testsuite>
 EOF
-  iconv -c -t UTF-8 ${WORKDIR_ABS}/test_results.subunit | eval ${SUBUNIT2JUNITXML_CMD} > ${WORKDIR_ABS}/junit.xml || true
   echo "${SSL_VER} is not supported for ${XTRABACKUP_TARGET} target, this is a stub we decided to implement in PXB-2368"
   exit 0
 }
@@ -56,10 +55,13 @@ SSL_VER=$(ls -la {/,/usr/}{lib64,lib,lib/x86_64-linux-gnu}/libssl.so.1.* | sed '
 echo "Running XBTR suite: $suite"
 TEST_DIR=$(dirname "$(find ${WORKDIR_ABS}/PXB -name bootstrap.sh)")
 cd ${TEST_DIR}
+# run.sh of 2.4, 8.0 and older trees writes test_results.subunit and ships the
+# subunit to JUnit converter next to it. Newer trees write junit.xml and ship no
+# converter, so the converter packages are installed only when the tree has it.
 SUBUNIT2JUNITXML_CMD="PYTHONPATH=./python:/usr/local/lib/python:$PYTHONPATH ./subunit2junitxml"
 if [ -f /usr/bin/yum ]; then
   RHEL=$(rpm --eval %rhel)
-  if [[ ${RHEL} == 9 ]]; then
+  if [[ ${RHEL} == 9 ]] && [ -f subunit2junitxml ]; then
     sudo yum install -y python3-junitxml python3-subunit
     SUBUNIT2JUNITXML_CMD="./subunit2junitxml_python3"
   fi
@@ -83,9 +85,11 @@ else
       fi
       ;;
     noble|bookworm|trixie)
-      sudo apt update
-      sudo DEBIAN_FRONTEND=noninteractive apt install -y python3-subunit python3-junitxml
-      SUBUNIT2JUNITXML_CMD="./subunit2junitxml_python3"
+      if [ -f subunit2junitxml ]; then
+        sudo apt update
+        sudo DEBIAN_FRONTEND=noninteractive apt install -y python3-subunit python3-junitxml
+        SUBUNIT2JUNITXML_CMD="./subunit2junitxml_python3"
+      fi
       ;;
     xenial)
       if [[ ${XTRABACKUP_TARGET} == "xtradb56" ]]; then
@@ -117,6 +121,18 @@ elif [[ ${XTRABACKUP_TARGET} == "galera56" ]]; then
     mkdir server
     tar xfz server-tarball/${XTRABACKUP_TARGET}/Percona-XtraDB-Cluster-$(uname -m).tar.gz -C server
     mv server/*/* server/
+elif [[ -n ${SERVER_TARBALL_URL} && ${XTRABACKUP_TARGET} == xtradb* ]]; then
+    # The tarball is a Percona Server build, so only the xtradb targets use it.
+    # It replaces the bootstrap.sh download and holds one top directory, like
+    # the release tarballs.
+    wget --progress=dot:giga \
+      -O server-tarball/${XTRABACKUP_TARGET}/server.tar.gz \
+      "${SERVER_TARBALL_URL}"
+    rm -rf server
+    mkdir server
+    # The tarball holds one top directory. --strip-components=1 drops it, so the files land in server/.
+    tar xfz server-tarball/${XTRABACKUP_TARGET}/server.tar.gz -C server --strip-components=1
+    rm -f server-tarball/${XTRABACKUP_TARGET}/server.tar.gz
 else
     if [[ -n ${BOOTSTRAP_URL} ]]; then
       sudo rm -f bootstrap.sh
@@ -130,7 +146,9 @@ fix_libaio_symlink() {
     local server_dir="$1"
     local binary="$server_dir/bin/mysqld"
     local missing_lib="libaio.so.1"
-    local target_path="/usr/lib/x86_64-linux-gnu"
+    local machine_arch
+    machine_arch="$(uname -m)"
+    local target_path="/usr/lib/${machine_arch}-linux-gnu"
     local real_lib="$target_path/${missing_lib}t64"
     local link_lib="$target_path/$missing_lib"
 
@@ -160,9 +178,18 @@ if [[ ${CMAKE_BUILD_TYPE} == "Debug" ]]; then
         XBTR_ARGS+=" -D"
     fi
 fi
+rm -f junit.xml
 ./run.sh ${XBTR_ARGS} -f | tee -a ${WORKDIR_ABS}/xbtr.output
 cat results/setup
 sudo cp -r ${TEST_DIR}/results/ ${WORKDIR_ABS}/
-cp test_results.subunit ${WORKDIR_ABS}
-iconv -c -t UTF-8 test_results.subunit | eval ${SUBUNIT2JUNITXML_CMD} > ${WORKDIR_ABS}/junit.xml || true
+if [ -f junit.xml ]; then
+  cp junit.xml ${WORKDIR_ABS}
+elif [ -f test_results.subunit ]; then
+  # run.sh of 2.4, 8.0 and older trees writes test_results.subunit instead of junit.xml
+  cp test_results.subunit ${WORKDIR_ABS}
+  iconv -c -t UTF-8 test_results.subunit | eval ${SUBUNIT2JUNITXML_CMD} > ${WORKDIR_ABS}/junit.xml || true
+else
+  # Keep going so run-test still exports the logs, the JUnit step fails the build
+  echo "run.sh wrote neither junit.xml nor test_results.subunit"
+fi
 exit $status

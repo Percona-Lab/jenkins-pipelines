@@ -21,7 +21,7 @@ void loadCloudSecret(String operator) {
             variable: 'CLOUD_SECRET_FILE'
         ),
         file(
-            credentialsId: 'cloud-minio-secret-file', 
+            credentialsId: 'cloud-minio-secret-file',
             variable: 'CLOUD_MINIO_SECRET_FILE'
         )
     ]) {
@@ -56,11 +56,11 @@ String getClusterFullName(String clusterName, String clusterSuffix) {
 
 String imageTag(String image) {
     if (!image?.trim()) {
-        return ""
+        return ''
     }
 
-    def parts = image.tokenize(":")
-    return parts.size() > 1 ? parts[-1] : ""
+    def parts = image.tokenize(':')
+    return parts.size() > 1 ? parts[-1] : ''
 }
 
 String getDbTag(Map testVariables) {
@@ -75,7 +75,7 @@ String getDbTag(Map testVariables) {
 }
 
 String getMongoVersionFromPillar(String pillarVersion, String imageMongod = '') {
-    if (pillarVersion?.trim() && !pillarVersion.equalsIgnoreCase("none")) {
+    if (pillarVersion?.trim() && !pillarVersion.equalsIgnoreCase('none')) {
         def matcher = pillarVersion =~ /^(\d+)(\d)$/
         if (matcher) {
             return "${matcher[0][1]}.${matcher[0][2]}"
@@ -87,11 +87,11 @@ String getMongoVersionFromPillar(String pillarVersion, String imageMongod = '') 
         return "${imageMatcher[0][1]}.${imageMatcher[0][2]}"
     }
 
-    if (pillarVersion?.trim() && !pillarVersion.equalsIgnoreCase("none")) {
+    if (pillarVersion?.trim() && !pillarVersion.equalsIgnoreCase('none')) {
         error("Unable to detect MongoDB version from PILLAR_VERSION: ${pillarVersion} or IMAGE_MONGOD: ${imageMongod}")
     }
 
-    return ""
+    return ''
 }
 
 String getDbVersion(Map testVariables) {
@@ -99,7 +99,7 @@ String getDbVersion(Map testVariables) {
         testVariables.pillar_version,
         testVariables.db_version,
         testVariables.db_tag
-    ].find { it?.toString()?.trim() && !it.toString().equalsIgnoreCase("none") } ?: ""
+    ].find { it?.toString()?.trim() && !it.toString().equalsIgnoreCase('none') } ?: ''
 }
 
 String getMinorPlatformVersion(String platformVersion) {
@@ -108,77 +108,77 @@ String getMinorPlatformVersion(String platformVersion) {
 }
 
 String buildJobDescription(Map testVariables) {
-    def cw = "${testVariables.cluster_wide}" == "YES" ? "CW" : "NON-CW"
-    def arch = testVariables.platform_arch ?: ""
+    def cw = "${testVariables.cluster_wide}" == 'YES' ? 'CW' : 'NON-CW'
+    def arch = testVariables.platform_arch ?: ''
 
     return [
         getMinorPlatformVersion("${testVariables.platform_version}"),
         arch,
         getDbVersion(testVariables),
         cw
-    ].findAll { it?.trim() }.join(" ")
+    ].findAll { it?.trim() }.join(' ')
 }
 
 void printTestVariables(Map testVariables) {
     def sensitivePattern = ~/(?i).*(password|secret|token|key|credential).*/
     def sanitized = testVariables.collectEntries { key, value ->
-        if (key == "libraries") {
-            return [(key): "<libraries>"]
+        if (key == 'libraries') {
+            return [(key): '<libraries>']
         }
 
-        if (key == "tests") {
+        if (key == 'tests') {
             return [(key): "<${value?.size() ?: 0} tests>"]
         }
 
         if ("${key}" ==~ sensitivePattern) {
-            return [(key): "<redacted>"]
+            return [(key): '<redacted>']
         }
 
         if (value instanceof Map) {
             return [(key): value.collectEntries { nestedKey, nestedValue ->
-                [(nestedKey): ("${nestedKey}" ==~ sensitivePattern ? "<redacted>" : nestedValue)]
+                [(nestedKey): ("${nestedKey}" ==~ sensitivePattern ? '<redacted>' : nestedValue)]
             }]
         }
 
         return [(key): value]
     }
 
-    echo "=========================[ Test variables ]========================="
+    echo '=========================[ Test variables ]========================='
     echo groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson(sanitized))
 }
 
 String getReleaseParamName(String imageName, String pillarVersion, String operator, String ubiVersion = null) {
-    if (operator?.equalsIgnoreCase("pg-operator") && pillarVersion.endsWith("-community")) {
-        def pgVersion = pillarVersion.replace("-community", "")
-        def logcollectorKey = (ubiVersion == "UBI10") ? "IMAGE_LOGCOLLECTOR_UBI10" : "IMAGE_LOGCOLLECTOR"
+    if (operator?.equalsIgnoreCase('pg') && pillarVersion.endsWith('-community')) {
+        def pgVersion = pillarVersion.replace('-community', '')
+        def logcollectorKey = (ubiVersion == 'UBI10') ? 'IMAGE_LOGCOLLECTOR_UBI10' : 'IMAGE_LOGCOLLECTOR'
         def communityImages = [
             IMAGE_POSTGRESQL: "IMAGE_POSTGRESQL${pgVersion}_${ubiVersion}_COMMUNITY",
-            IMAGE_PGBOUNCER : "IMAGE_PGBOUNCER_COMMUNITY",
-            IMAGE_BACKREST  : "IMAGE_PGBACKREST_COMMUNITY",
+            IMAGE_PGBOUNCER : 'IMAGE_PGBOUNCER_COMMUNITY',
+            IMAGE_BACKREST  : 'IMAGE_PGBACKREST_COMMUNITY',
             IMAGE_UPGRADE   : "IMAGE_UPGRADE_${ubiVersion}_COMMUNITY",
             IMAGE_LOGCOLLECTOR: logcollectorKey
         ]
         return communityImages[imageName] ?: imageName
     }
 
-    def ubiSuffix = (ubiVersion && ubiVersion != "UBI9") ? "_${ubiVersion}" : ""
-    def pgVersion = pillarVersion.replace("-postgis", "")
-    def logcollectorKey = (ubiVersion == "UBI10") ? "IMAGE_LOGCOLLECTOR_UBI10" : "IMAGE_LOGCOLLECTOR"
+    def ubiSuffix = (ubiVersion && ubiVersion != 'UBI9') ? "_${ubiVersion}" : ''
+    def pgVersion = pillarVersion.replace('-postgis', '')
+    def logcollectorKey = (ubiVersion == 'UBI10') ? 'IMAGE_LOGCOLLECTOR_UBI10' : 'IMAGE_LOGCOLLECTOR'
 
     def operatorImages = [
-        "psmdb-operator": [
+        psmdb: [
             IMAGE_MONGOD: "IMAGE_MONGOD${pillarVersion}"
         ],
-        "ps-operator": [
+        ps: [
             IMAGE_MYSQL : "IMAGE_MYSQL${pillarVersion}",
             IMAGE_BACKUP: "IMAGE_BACKUP${pillarVersion}",
             IMAGE_ROUTER: "IMAGE_ROUTER${pillarVersion}"
         ],
-        "pxc-operator": [
+        pxc: [
             IMAGE_PXC   : "IMAGE_PXC${pillarVersion}",
             IMAGE_BACKUP: "IMAGE_BACKUP${pillarVersion}"
         ],
-        "pg-operator": [
+        pg: [
             IMAGE_POSTGRESQL: "IMAGE_POSTGRESQL${pgVersion}${ubiSuffix}",
             IMAGE_PGBOUNCER : "IMAGE_PGBOUNCER${pgVersion}",
             IMAGE_BACKREST  : "IMAGE_BACKREST${pgVersion}",
@@ -187,72 +187,202 @@ String getReleaseParamName(String imageName, String pillarVersion, String operat
         ]
     ]
 
-    if (operator?.equalsIgnoreCase("pg-operator") &&
-        imageName == "IMAGE_POSTGRESQL" &&
-        pillarVersion.endsWith("-postgis")) {
+    if (operator?.equalsIgnoreCase('pg') &&
+        imageName == 'IMAGE_POSTGRESQL' &&
+        pillarVersion.endsWith('-postgis')) {
         return "IMAGE_POSTGIS${pgVersion}${ubiSuffix}"
-    }
+        }
 
     return operatorImages[operator?.toLowerCase()]?.get(imageName) ?: imageName
 }
 
 Boolean isReleaseRun(Map testVariables) {
-    return "${testVariables.pillar_version}" != "none"
+    return "${testVariables.pillar_version}" != 'none'
+}
+
+void validateTestVariables(Map testVariables) {
+    def requiredKeys = [
+        'libraries',
+        'operator',
+        'platform',
+        'platform_version',
+        'job_name',
+        'git_branch',
+        'cluster_wide',
+        'pillar_version',
+        'test_executor_type',
+        'images'
+    ]
+    def missingKeys = requiredKeys.findAll { key ->
+        def value = testVariables[key]
+        value == null ||
+            (value instanceof CharSequence && !value.toString().trim()) ||
+            (value instanceof Map && value.isEmpty())
+    }
+    if (missingKeys) {
+        error("Missing required test variables: ${missingKeys.join(', ')}")
+    }
+
+    def platform = testVariables.platform.toLowerCase()
+    def validPlatforms = ['aks', 'doks', 'eks', 'gke', 'minikube', 'openshift', 'rancher']
+    if (!(platform in validPlatforms)) {
+        error("Unsupported platform: ${testVariables.platform}")
+    }
+    if (!testVariables.libraries.containsKey(platform)) {
+        error("Library not found for platform: ${testVariables.platform}")
+    }
+
+    def validOperators = ['pg', 'ps', 'psmdb', 'pxc']
+    if (!(testVariables.operator in validOperators)) {
+        error("Unsupported operator: ${testVariables.operator}")
+    }
+    if (!(testVariables.cluster_wide in ['YES', 'NO'])) {
+        error("cluster_wide must be YES or NO, got: ${testVariables.cluster_wide}")
+    }
+    if (testVariables.debug_tests && !(testVariables.debug_tests in ['YES', 'NO'])) {
+        error("debug_tests must be YES or NO, got: ${testVariables.debug_tests}")
+    }
+    if (!(testVariables.test_executor_type in ['kuttl', 'make', 'script'])) {
+        error("Unsupported test_executor_type: ${testVariables.test_executor_type}")
+    }
+
+    def supportedArchitectures = [
+        gke    : ['amd64', 'arm64'],
+        rancher: ['amd64', 'arm64']
+    ]
+    def architecture = testVariables.platform_arch?.toLowerCase()
+    if (supportedArchitectures.containsKey(platform) && !architecture) {
+        error("platform_arch is required for ${platform}")
+    }
+    if (architecture) {
+        if (!(architecture in (supportedArchitectures[platform] ?: []))) {
+            error("Architecture ${testVariables.platform_arch} is not supported for ${platform}")
+        }
+    }
+
+    if (testVariables.worker_count != null && platform != 'rancher') {
+        error('worker_count is supported only for rancher')
+    }
+    if (isReleaseRun(testVariables) && !testVariables.release_versions?.toString()?.trim()) {
+        error('release_versions is required for release runs')
+    }
+
+    def knownKeys = [
+        'allure',
+        'cert_manager_version',
+        'cluster_load',
+        'cluster_suffix_prefix',
+        'cluster_wide',
+        'clusters',
+        'db_tag',
+        'db_version',
+        'debug_tests',
+        'default_operator_image',
+        'extra_envs',
+        'git_branch',
+        'hugepages',
+        'images',
+        'jenkins_agent_label',
+        'job_name',
+        'kubeconfig',
+        'kubeconfigPath',
+        'libraries',
+        'machine_type',
+        'numClusters',
+        'operator',
+        'pillar_version',
+        'platform',
+        'platform_arch',
+        'platform_channel',
+        'platform_version',
+        'pre_test_sh',
+        'project_id',
+        'rancher_version',
+        'region',
+        'release_versions',
+        'retries',
+        'skip_kubeconfig',
+        'slot_start_delay_seconds',
+        'source_repo',
+        'test_executor_type',
+        'test_timeout_minutes',
+        'tests_per_cluster',
+        'ubi_version',
+        'worker_count',
+        'zone'
+    ]
+    def unknownKeys = testVariables.keySet().findAll { !(it in knownKeys) }
+    if (unknownKeys) {
+        echo "Warning: unknown test variables: ${unknownKeys.sort().join(', ')}"
+    }
 }
 
 void resolveReleaseRunParams(Map testVariables) {
-    echo "=========================[ Getting parameters for release test ]========================="
-    testVariables.platform_channel = "stable"
+    echo '=========================[ Getting parameters for release test ]========================='
+    testVariables.platform_channel = 'stable'
     echo "Forcing channel=stable, because it's a release run!"
 
     testVariables.images = resolveImages(testVariables)
 
-    def supportedPlatforms = ["gke", "aks", "eks", "openshift", "doks", "rke2", "minikube"]
-    if (!(testVariables.platform in supportedPlatforms)) {
-        error("Unsupported platform: ${testVariables.platform}")
-    }
-
-    if (testVariables.platform_provider?.toLowerCase() == "rancher") {
-        ["rancher_version": "RANCHER", "cert_manager_version": "CERT_MANAGER"].each { field, key ->
-            if (!testVariables[field] || testVariables[field] == "latest") {
+    if (testVariables.platform.toLowerCase() == 'rancher') {
+        ['rancher_version': 'RANCHER', 'cert_manager_version': 'CERT_MANAGER'].each { field, key ->
+            if (!testVariables[field] || testVariables[field] == 'latest') {
                 testVariables[field] = getReleaseVersionsParam(testVariables.release_versions, key)
             }
         }
     }
 }
 
+// Kubernetes min/max versions are keyed by the distribution in release_versions (RKE2_MIN for Rancher,
+// RANCHER itself is the Rancher chart version).
+String platformVersionKeyPrefix(String platform) {
+    return platform.toLowerCase() == 'rancher' ? 'RKE2' : platform.toUpperCase()
+}
+
 void resolvePlatformVersion(Map testVariables) {
-    def library = testVariables.libraries[testVariables.platform_provider]
+    def library = testVariables.libraries[testVariables.platform.toLowerCase()]
     def platformVersion = testVariables.platform_version
 
-    if (platformVersion?.toLowerCase() in ["min", "max"]) {
+    if (platformVersion?.toLowerCase() in ['min', 'max']) {
         platformVersion = getReleaseVersionsParam(
             testVariables.release_versions,
-            "${testVariables.platform.toUpperCase()}_${platformVersion.toUpperCase()}"
+            "${platformVersionKeyPrefix(testVariables.platform)}_${platformVersion.toUpperCase()}"
         )
-    } else if (platformVersion == "latest") {
-        platformVersion = library.getLatestPlatformVersion(testVariables)
+    } else if (platformVersion == 'latest') {
+        platformVersion = library.getLatestPlatformVersion(
+            // Each job sets either region (AKS, EKS, DOKS, OpenShift) or zone (GKE, Rancher).
+            testVariables.region ?: testVariables.zone,
+            testVariables.platform_channel,
+            testVariables.libraries
+        )
 
         testVariables.platform_version = platformVersion
         return
     }
 
-    testVariables.platform_version = library.getPlatformVersion(platformVersion)
+    testVariables.platform_version = library.getPlatformVersion(platformVersion, testVariables.libraries)
 }
 
 void resolveMachineType(Map testVariables) {
-    if (testVariables.platform_arch && testVariables.platform_provider) {
-        testVariables.machine_type = testVariables.libraries[testVariables.platform_provider].getMachineType(
+    if (testVariables.platform_arch) {
+        testVariables.machine_type = testVariables.libraries[testVariables.platform.toLowerCase()].getMachineType(
             testVariables.platform_arch
         )
     }
 }
 
 Map prepareVersions(Map testVariables) {
+    validateTestVariables(testVariables)
+
+    testVariables.clusters = testVariables.clusters ?: []
+    testVariables.kubeconfigPath = testVariables.kubeconfigPath ?: '/tmp'
+    testVariables.numClusters = testVariables.numClusters ?: 1
+    testVariables.retries = testVariables.retries ?: 1
+
     if (isReleaseRun(testVariables)) {
         resolveReleaseRunParams(testVariables)
     } else {
-        echo "=========================[ Not a release run. Using job params only! ]========================="
+        echo '=========================[ Not a release run. Using job params only! ]========================='
     }
 
     resolvePlatformVersion(testVariables)
@@ -267,8 +397,9 @@ Map prepareVersions(Map testVariables) {
         returnStdout: true
     ).trim()
 
+    def clusterNamePrefix = testVariables.platform.toLowerCase() == 'openshift' ? '' : 'jenkins-'
     testVariables.cluster_name = sh(
-        script: "echo jenkins-${testVariables.job_name}-${testVariables.git_short_commit} | tr '[:upper:]' '[:lower:]'",
+        script: "echo ${clusterNamePrefix}${testVariables.job_name}-${testVariables.git_short_commit} | tr '[:upper:]' '[:lower:]'",
         returnStdout: true
     ).trim()
 
@@ -277,7 +408,7 @@ Map prepareVersions(Map testVariables) {
     return testVariables
 }
 
-List loadCsvTestSuite(String testSuite) {
+List csvTestNames(String testSuite) {
     def suiteFileName = "source/e2e-tests/${testSuite}"
     echo "Loading tests from ${suiteFileName}"
 
@@ -289,18 +420,24 @@ String selectTestsPlatform(Map testVariables) {
     if (testVariables.platform_arch?.toLowerCase() == 'arm64' && platform) {
         return "${platform}-arm64"
     }
-
     return platform
 }
 
-List loadSelectedTests(String testSuite, Map opts) {
-    def operatorMode = opts.operatorMode ?: ((opts.clusterWide == 'YES') ? 'cluster-wide' : 'namespaced')
+String selectTestsOperatorMode(Map opts) {
+    if (opts.operatorMode) {
+        return opts.operatorMode
+    }
+    return (opts.clusterWide == 'YES') ? 'cluster-wide' : 'namespaced'
+}
+
+List selectedTestNames(String testSuite, Map opts) {
     def platformArg = opts.platform ? "--platform ${opts.platform}" : ''
     def mongoVersion = getMongoVersionFromPillar(
         "${opts.pillarVersion ?: ''}",
         "${opts.imageMongod ?: env.IMAGE_MONGOD ?: ''}"
     )
     def mongoVersionArg = mongoVersion ? "--mongo-version ${mongoVersion}" : ''
+    def operatorMode = selectTestsOperatorMode(opts)
     def output = sh(
         script: """
             export PATH="\$HOME/.local/bin:\$PATH"
@@ -313,27 +450,28 @@ List loadSelectedTests(String testSuite, Map opts) {
     return output.split('\n').findAll { it }
 }
 
-List loadTestRecords(String testList, String testSuite, Map opts) {
+List loadTestNames(String testList, String testSuite, Map opts = [:]) {
     if (testList?.trim()) {
         def records = testList.split('\n').findAll { it.trim() }
-        echo "Custom test suite contains following tests:\n" + records.join('\n')
+        echo "Custom test suite contains following tests:\n${records.join('\n')}"
         return records
     }
 
     if (testSuite?.endsWith('.csv')) {
-        return loadCsvTestSuite(testSuite)
+        return csvTestNames(testSuite)
     }
 
-    return loadSelectedTests(testSuite, opts)
+    return selectedTestNames(testSuite, opts)
 }
 
 List loadTestList(String testList, String testSuite, Map opts = [:]) {
-    echo "=========================[ Loading tests ]========================="
-    def tests = loadTestRecords(testList, testSuite, opts).collect { name ->
+    echo '=========================[ Loading tests ]========================='
+
+    def tests = loadTestNames(testList, testSuite, opts).collect { name ->
         [
             name   : name,
-            cluster: "NA",
-            result : "skipped",
+            cluster: 'NA',
+            result : 'skipped',
             time   : 0.0,
         ]
     }
@@ -352,68 +490,100 @@ void initTestRun(Map testVariables, Map config) {
         imageMongod   : testVariables.images?.IMAGE_MONGOD
     ])
 
+    if (testsPerCluster(testVariables) > 1) {
+        def placed = loadTestPlacement(testVariables.tests)
+        if (placed == null) {
+            // Without the tags, tests that change the CRD, cert-manager or other cluster-wide
+            // resources would break the tests next to them: run one test at a time.
+            echo "WARNING: select_tests.py placement is not available on this operator branch; running 1 test per cluster instead of ${testsPerCluster(testVariables)}"
+            testVariables.tests_per_cluster = 1
+        } else {
+            testVariables.tests = placed
+        }
+    }
+
     if (config.ignorePreviousRun == 'NO') {
         updateListWithLastExecutionStatus(testVariables)
     } else {
         echo 'All tests will be re-run, ignoring previous execution results!'
+        purgePreviousRunArtifacts(testVariables)
     }
-
-    loadCloudSecret(config.operator ?: 'ps')
-    testVariables.libraries.tools.stashClonedGitFiles()
+// Cloud secrets are copied into the sources later, in prepareTestSources(), so that they are
+// never part of the operator Docker build context.
 }
 
-void initTests(List tests, Map testVariables, Map config) {
-    echo "=========================[ Initializing the tests ]========================="
-
-    echo "Populating tests into the tests array!"
-    def suiteFileName = "source/e2e-tests/${config.testSuite}"
-
-    if (config.testList?.trim()) {
-        suiteFileName = "source/e2e-tests/run-custom.csv"
-        writeFile file: suiteFileName, text: config.testList
-        sh """
-            echo "Custom test suite contains following tests:"
-            cat ${suiteFileName}
-        """
+// Reads ownCluster and locks from the operator's tests.yaml (select_tests.py placement) and returns
+// the tests with ownCluster ones first, then tests with locks, so they spread over the clusters
+// early. Returns null on an operator branch without the command.
+List loadTestPlacement(List tests) {
+    // One line per tagged test, "<name> <own|shared> <lock,lock|->", or NONE without the command.
+    def output = sh(
+        script: '''
+            export PATH="$HOME/.local/bin:$PATH"
+            cd source
+            json=$(uv run e2e-tests/select_tests.py placement 2>/dev/null | tail -n 1) || json=''
+            case "$json" in
+                '{'*) echo "$json" | jq -r 'to_entries[] | [.key, (if .value.ownCluster then "own" else "shared" end), ((.value.locks // []) | if length == 0 then "-" else join(",") end)] | join(" ")' ;;
+                *) echo NONE ;;
+            esac
+        ''',
+        returnStdout: true
+    ).trim()
+    if (output == 'NONE') {
+        return null
     }
 
-    readCSV(file: suiteFileName).each { record ->
-        tests.add([name: record[0], cluster: "NA", result: "skipped", time: "0"])
-    }
-
-    echo "Marking passed tests in the tests map!"
-    withCredentials([aws(credentialsId: 'AMI/OVF', accessKeyVariable: 'AWS_ACCESS_KEY_ID', secretKeyVariable: 'AWS_SECRET_ACCESS_KEY')]) {
-        if (config.ignorePreviousRun == "NO") {
-            sh """
-                aws s3 ls s3://percona-jenkins-artifactory/${testVariables.job_name}/${testVariables.git_short_commit}/ || :
-            """
-
-            tests.each { test ->
-                def file = artifactFileName(testVariables, test.name)
-                def retFileExists = sh(
-                    script: "aws s3api head-object --bucket percona-jenkins-artifactory --key ${testVariables.job_name}/${testVariables.git_short_commit}/${file} >/dev/null 2>&1",
-                    returnStatus: true
-                )
-                if (retFileExists == 0) {
-                    test.result = "passed"
-                }
-            }
-        } else {
-            sh """
-                aws s3 rm "s3://percona-jenkins-artifactory/${testVariables.job_name}/${testVariables.git_short_commit}/" --recursive --exclude "*" --include "*-${testVariables.params_hash}" || :
-            """
+    def placement = [:]
+    for (line in output.split('\n')) {
+        def fields = line.trim().split(' ')
+        if (fields.size() == 3) {
+            placement[fields[0]] = [own: fields[1] == 'own', locks: fields[2] == '-' ? [] : fields[2].split(',').toList()]
         }
     }
 
-    withCredentials([file(credentialsId: config.cloudSecretCredentialId, variable: 'CLOUD_SECRET_FILE')]) {
-        sh """
-            cp \$CLOUD_SECRET_FILE source/e2e-tests/conf/cloud-secret.yml
-            ${config.secretFileMode ? "chmod ${config.secretFileMode} source/e2e-tests/conf/cloud-secret.yml" : ""}
-        """
+    def own = []
+    def locked = []
+    def free = []
+    for (test in tests) {
+        def entry = placement[test.name]
+        test.ownCluster = entry ? entry.own : false
+        test.locks = entry ? entry.locks : []
+        if (test.ownCluster) {
+            own << test
+        } else if (test.locks) {
+            locked << test
+        } else {
+            free << test
+        }
     }
+    def ordered = []
+    for (group in [own, locked, free]) {
+        for (test in group) {
+            ordered << test
+        }
+    }
+
+    echo "Placement: ${own.size()} tests run alone on a cluster, ${locked.size()} hold locks, ${free.size()} share freely"
+    if (own) {
+        echo "Own cluster: ${own.collect { it.name }.join(', ')}"
+    }
+    for (test in locked) {
+        echo "Locks ${test.locks.join(', ')}: ${test.name}"
+    }
+    return ordered
 }
 
-String artifactFileName(Map cfg, String testName) {
+// Copies the cloud secrets into the e2e-tests config and stashes the sources for the cluster agents.
+void prepareTestSources(Map testVariables) {
+    loadCloudSecret(testVariables.operator)
+    testVariables.libraries.tools.stashClonedGitFiles()
+}
+
+Boolean hasPendingTests(Map testVariables) {
+    return countSkippedTests(testVariables.tests ?: []) > 0
+}
+
+String artifactFileName(Map testVariables, String testName) {
     return [
         testVariables.git_branch,
         testVariables.git_short_commit,
@@ -422,7 +592,7 @@ String artifactFileName(Map cfg, String testName) {
         getDbVersion(testVariables),
         "CW_${testVariables.cluster_wide}",
         testVariables.params_hash
-    ].findAll { it?.toString()?.trim() }.join("-")
+    ].findAll { it?.toString()?.trim() }.join('-').replaceAll(/[^a-zA-Z0-9._-]/, '-')
 }
 
 String buildParamsHash(Map testVariables) {
@@ -456,7 +626,7 @@ void pushArtifactFile(String fileName, String gitShortCommit) {
         accessKeyVariable: 'AWS_ACCESS_KEY_ID',
         secretKeyVariable: 'AWS_SECRET_ACCESS_KEY'
     )]) {
-        sh """
+        sh label: "Push the result marker ${fileName} to S3", script: """
             touch ${fileName}
 
             S3_PATH=s3://percona-jenkins-artifactory/${JOB_NAME}/${gitShortCommit}
@@ -467,8 +637,8 @@ void pushArtifactFile(String fileName, String gitShortCommit) {
     }
 }
 
-void updateListWithLastExecutionStatus(Map testVariables) {
-    echo "=========================[ Checking previous execution ]========================="
+void purgePreviousRunArtifacts(Map testVariables) {
+    echo '=========================[ Removing artifacts of previous execution ]========================='
 
     withCredentials([aws(
         credentialsId: 'AMI/OVF',
@@ -476,31 +646,49 @@ void updateListWithLastExecutionStatus(Map testVariables) {
         secretKeyVariable: 'AWS_SECRET_ACCESS_KEY'
     )]) {
         sh """
-            aws s3 ls s3://percona-jenkins-artifactory/${testVariables.job_name}/${testVariables.git_short_commit}/ || :
+            aws s3 rm "s3://percona-jenkins-artifactory/${testVariables.job_name}/${testVariables.git_short_commit}/" \
+                --recursive \
+                --exclude "*" \
+                --include "*-${testVariables.params_hash}" || :
         """
+    }
+}
 
-        testVariables.tests.each { test ->
-            def file = artifactFileName(testVariables, test.name)
-            def retFileExists = sh(
-                script: """
-                    aws s3api head-object \
-                        --bucket percona-jenkins-artifactory \
-                        --key ${testVariables.job_name}/${testVariables.git_short_commit}/${file} \
-                        >/dev/null 2>&1
-                """,
-                returnStatus: true
-            )
+void updateListWithLastExecutionStatus(Map testVariables) {
+    echo '=========================[ Checking previous execution ]========================='
 
-            if (retFileExists == 0) {
-                test.result = "passed"
-            }
+    def listing = ''
+    withCredentials([aws(
+        credentialsId: 'AMI/OVF',
+        accessKeyVariable: 'AWS_ACCESS_KEY_ID',
+        secretKeyVariable: 'AWS_SECRET_ACCESS_KEY'
+    )]) {
+        // One listing for the whole commit prefix instead of one head-object call per test.
+        listing = sh(
+            script: """
+                aws s3 ls "s3://percona-jenkins-artifactory/${testVariables.job_name}/${testVariables.git_short_commit}/" \
+                    | awk '{print \$4}' || :
+            """,
+            returnStdout: true
+        ).trim()
+    }
+
+    def existingMarkers = listing ? (listing.split('\n').collect { it.trim() }.findAll { it } as Set) : ([] as Set)
+    def passedCount = 0
+
+    testVariables.tests.each { test ->
+        if (artifactFileName(testVariables, test.name) in existingMarkers) {
+            test.result = 'passed'
+            passedCount++
         }
     }
+
+    echo "${passedCount} of ${testVariables.tests.size()} tests already passed in a previous run"
 }
 
 Map resolveImages(Map testVariables) {
     def resolvedImages = [:]
-    def releaseRun = "${testVariables.pillar_version}" != "none"
+    def releaseRun = "${testVariables.pillar_version}" != 'none'
 
     testVariables.images.each { imageName, imageValue ->
         if (!releaseRun) {
@@ -525,17 +713,37 @@ Map resolveImages(Map testVariables) {
     return resolvedImages
 }
 
+Map buildPgExtraEnvs(Map cfg) {
+    def envs = [SKIP_TEST_WARNINGS: cfg.skipTestWarnings]
+    if (cfg.extra) {
+        envs.putAll(cfg.extra)
+    }
+
+    def pillarVersion = "${cfg.pillarVersion ?: ''}"
+    if (pillarVersion.endsWith('-community')) {
+        if (pillarVersion == '19-community' && "${cfg.ubiVersion}" != 'UBI9') {
+            error('PostgreSQL 19 community images support UBI9 only.')
+        }
+        envs.PG_VER = pillarVersion.replace('-community', '')
+        envs.PG_DISTRIBUTION = 'community'
+    } else if (pillarVersion == 'none' && !cfg.imagePostgresql && cfg.pgVer) {
+        envs.PG_VER = cfg.pgVer
+    }
+
+    return envs
+}
+
 String getExportedVariablesForTests(Map testVariables, String clusterSuffix) {
     def exports = []
 
     if (testVariables.kubeconfig) {
         exports << "export KUBECONFIG=${testVariables.kubeconfig}"
     } else if (!testVariables.skip_kubeconfig) {
-        exports << "export KUBECONFIG=${testVariables.kubeconfigPath ?: '/tmp'}/${getClusterFullName(testVariables.cluster_name, clusterSuffix)}"
+        exports << "export KUBECONFIG=${testVariables.kubeconfigPath}/${getClusterFullName(testVariables.cluster_name, clusterSuffix)}"
     }
 
     exports << "[[ '${testVariables.debug_tests}' == 'YES' ]] && export DEBUG_TESTS=1"
-    exports << "[[ '${testVariables.cluster_wide}' == 'YES' ]] && export OPERATOR_NS='${testVariables.operator}'"
+    exports << "[[ '${testVariables.cluster_wide}' == 'YES' ]] && export OPERATOR_NS='${testVariables.operator}-operator'"
     exports << """
         [[ '${testVariables.images.IMAGE_OPERATOR}' ]] && \
             export IMAGE='${testVariables.images.IMAGE_OPERATOR}' || \
@@ -543,134 +751,56 @@ String getExportedVariablesForTests(Map testVariables, String clusterSuffix) {
     """.stripIndent().trim()
 
     testVariables.images.each { imageName, imageValue ->
-        exports << "export ${imageName}='${imageValue ?: ""}'"
+        exports << "export ${imageName}='${imageValue ?: ''}'"
     }
 
     if (testVariables.images.IMAGE_POSTGRESQL) {
         exports << "export PG_VER=\$(echo \$IMAGE_POSTGRESQL | sed -E 's/.*:(.*ppg)?([0-9]+).*/\\2/')"
     }
 
-    if (testVariables.test_executor_type == "make") {
+    if (testVariables.test_executor_type == 'make') {
         exports << 'export PATH="$HOME/.local/bin:$PATH"'
         exports << 'export SKIP_DELETE=0'
         exports << 'export COLUMNS=200'
     }
 
-    if (testVariables.test_executor_type == "kuttl") {
+    if (testVariables.test_executor_type == 'kuttl') {
         exports << 'export PATH="${KREW_ROOT:-$HOME/.krew}/bin:$PATH"'
     }
 
     testVariables.extra_envs?.each { key, value ->
-        exports << "export ${key}='${value ?: ""}'"
+        exports << "export ${key}='${value ?: ''}'"
     }
 
-    return exports.join("\n")
-}
-
-Map buildPsmdbTestVariables(Map config) {
-    return [
-        cluster_name           : config.cluster_name,
-        kubeconfigPath         : config.kubeconfigPath ?: '/tmp',
-        kubeconfig             : config.kubeconfig,
-        skip_kubeconfig        : config.skip_kubeconfig ?: false,
-        debug_tests            : config.debug_tests,
-        cluster_wide           : config.cluster_wide,
-        operator               : 'psmdb-operator',
-        default_operator_image : config.default_operator_image,
-        test_executor_type     : 'make',
-        images                 : config.images,
-        extra_envs             : config.extra_envs ?: [:]
-    ]
-}
-
-Map buildPxcTestVariables(Map config) {
-    return [
-        cluster_name           : config.cluster_name,
-        kubeconfigPath         : config.kubeconfigPath ?: '/tmp',
-        kubeconfig             : config.kubeconfig,
-        skip_kubeconfig        : config.skip_kubeconfig ?: false,
-        debug_tests            : config.debug_tests,
-        cluster_wide           : config.cluster_wide,
-        operator               : 'pxc-operator',
-        default_operator_image : config.default_operator_image,
-        images                 : config.images,
-        extra_envs             : config.extra_envs ?: [:]
-    ]
-}
-
-Map buildPsTestVariables(Map config) {
-    return [
-        cluster_name           : config.cluster_name,
-        kubeconfigPath         : config.kubeconfigPath ?: '/tmp',
-        kubeconfig             : config.kubeconfig,
-        skip_kubeconfig        : config.skip_kubeconfig ?: false,
-        debug_tests            : config.debug_tests ?: 'NO',
-        cluster_wide           : config.cluster_wide,
-        operator               : 'ps-operator',
-        default_operator_image : config.default_operator_image,
-        test_executor_type     : 'kuttl',
-        images                 : config.images,
-        extra_envs             : config.extra_envs ?: [:]
-    ]
+    return exports.join('\n')
 }
 
 String defineTestCommand(Map testVariables, String testName) {
     switch (testVariables.test_executor_type) {
-        case "kuttl":
+        case 'kuttl':
             return """
                 export PATH="\${KREW_ROOT:-\$HOME/.krew}/bin:\$PATH"
-                kubectl kuttl test --config e2e-tests/kuttl.yaml --test '^${testName}\$'
+                mkdir -p e2e-tests/{logs,reports}
+                set -o pipefail
+                kubectl kuttl test --config e2e-tests/kuttl.yaml --test '^${testName}\$' 2>&1 | tee e2e-tests/logs/${testName}.log
             """
 
-        case "make":
+        case 'make':
             return """
                 mkdir -p e2e-tests/{logs,reports}
                 set -o pipefail
                 make e2e-test TEST=${testName} 2>&1 | tee e2e-tests/logs/${testName}.log
             """
 
+        case 'script':
+            return """
+                mkdir -p e2e-tests/{logs,reports}
+                set -o pipefail
+                e2e-tests/${testName}/run 2>&1 | tee e2e-tests/logs/${testName}.log
+            """
+
         default:
-            return "e2e-tests/${testName}/run"
-    }
-}
-
-void cleanupFailedTestNamespaces(Map testVariables, String testName, String clusterSuffix) {
-    def kubeconfig = "${testVariables.kubeconfigPath ?: '/tmp'}/${getClusterFullName(testVariables.cluster_name, clusterSuffix)}"
-
-    echo "Cleaning failed test namespaces for ${testName} on ${getClusterFullName(testVariables.cluster_name, clusterSuffix)}"
-
-    withEnv([
-        "FAILED_TEST_NAME=${testName}",
-        "KUBECONFIG=${kubeconfig}"
-    ]) {
-        sh '''
-            set +e
-
-            if [ ! -s "$KUBECONFIG" ] || ! kubectl get --raw='/healthz' --request-timeout=5s >/dev/null 2>&1; then
-                echo "Skipping failed test namespace cleanup: Kubernetes API is not reachable for $KUBECONFIG"
-                exit 0
-            fi
-
-            kubectl get namespaces --request-timeout=10s --no-headers \
-                | awk '{print $1}' \
-                | while read -r namespace; do
-                    case "$namespace" in
-                        "$FAILED_TEST_NAME"-*|kuttl*)
-                            echo "Removing finalizers from resources in namespace: $namespace"
-                            kubectl api-resources --verbs=list --namespaced -o name --request-timeout=10s \
-                                | while read -r resource; do
-                                    kubectl get "$resource" -n "$namespace" -o name --ignore-not-found --request-timeout=10s 2>/dev/null \
-                                        | while read -r object; do
-                                            kubectl patch "$object" -n "$namespace" --type=merge -p '{"metadata":{"finalizers":[]}}' --request-timeout=10s || true
-                                        done
-                                done
-
-                            echo "Deleting namespace: $namespace"
-                            kubectl delete namespace "$namespace" --force --grace-period=0 --wait=false --request-timeout=10s || true
-                            ;;
-                    esac
-                done
-        '''
+            error("Unsupported test_executor_type: ${testVariables.test_executor_type}")
     }
 }
 
@@ -679,17 +809,206 @@ void cleanupFailedTestNamespaces(Map testVariables, String testName, String clus
 Integer claimNextSkippedTest(List tests, String clusterSuffix) {
     synchronized (tests) {
         def index = tests.findIndexOf { test ->
-            test.result == "skipped"
+            test.result == 'skipped'
         }
 
         if (index < 0) {
             return null
         }
 
-        tests[index].result = "failure"
+        tests[index].result = 'failure'
         tests[index].cluster = clusterSuffix
 
         return index
+    }
+}
+
+// The next test id for a slot, null when no test is left, or a wait: -1 an ownCluster test or a
+// lock, -2 the cluster load, -3 the ramp-up after the previous start.
+// - A waiting ownCluster test stops busy clusters from starting others, so it is not starved.
+// - The guard (startClusterLoad) applies only next to running tests: an empty cluster always
+//   starts one. Without a guard the slots work as before.
+@com.cloudbees.groovy.cps.NonCPS
+Integer claimNextTestForSlot(List tests, String clusterSuffix, Map guard = null, Boolean loadChecked = false, String busyReason = null) {
+    synchronized (tests) {
+        def id = pickNextTestForSlot(tests, clusterSuffix, guard, loadChecked, busyReason)
+        if (guard != null && id != -2 && id != -3 && guard.waitingSince != null) {
+            guard.waitedMillis += System.currentTimeMillis() - guard.waitingSince
+            guard.waitingSince = null
+            guard.note = id == null ? 'stopped waiting for the load, no test left' :
+                (id >= 0 ? 'starting tests again' : 'stopped waiting for the load, a lock or an ownCluster test is next')
+        }
+        return id
+    }
+}
+
+// claimNextTestForSlot without the lock and the end of a load wait. The caller holds the tests lock.
+@com.cloudbees.groovy.cps.NonCPS
+Integer pickNextTestForSlot(List tests, String clusterSuffix, Map guard, Boolean loadChecked, String busyReason) {
+    def running = []
+    def runningNames = []
+    def held = []
+    def pending = false
+    for (test in tests) {
+        if (test.result == 'skipped') {
+            pending = true
+        } else if (test.running && test.cluster == clusterSuffix) {
+            running << test
+            runningNames << test.name
+            for (lock in (test.locks ?: [])) {
+                held << lock
+            }
+        }
+    }
+    if (!pending) {
+        return null
+    }
+    for (test in running) {
+        if (test.ownCluster) {
+            return -1
+        }
+    }
+
+    for (int i = 0; i < tests.size(); i++) {
+        def test = tests[i]
+        if (test.result != 'skipped') {
+            continue
+        }
+        if (test.ownCluster) {
+            if (running.size() > 0) {
+                return -1
+            }
+        } else if (holdsAny(held, test.locks) || runningNames.contains(test.name)) {
+            continue
+        }
+        if (guard != null) {
+            def now = System.currentTimeMillis()
+            if (running.size() > 0) {
+                if (busyReason) {
+                    if (guard.waitingSince == null) {
+                        guard.waitingSince = now
+                        guard.waits++
+                        guard.note = "not starting a test, ${busyReason}".toString()
+                    }
+                    return -2
+                }
+                if (!loadChecked || now - guard.lastStart < guard.admitAfterStart * 1000L) {
+                    return -3
+                }
+            }
+            guard.lastStart = now
+        }
+        test.result = 'failure'
+        test.cluster = clusterSuffix
+        test.running = true
+        return i
+    }
+    return -1
+}
+
+// True when a slot must read the cluster load before it claims: tests run on the cluster and the
+// last start is guard.admitAfterStart seconds ago. Before that claimNextTestForSlot returns -3.
+@com.cloudbees.groovy.cps.NonCPS
+Boolean loadCheckDue(List tests, String clusterSuffix, Map guard) {
+    synchronized (tests) {
+        def since = System.currentTimeMillis() - guard.lastStart
+        return since >= guard.admitAfterStart * 1000L && tests.any { it.running && it.cluster == clusterSuffix }
+    }
+}
+
+// The line claimNextTestForSlot left for the log when the cluster started or stopped waiting.
+@com.cloudbees.groovy.cps.NonCPS
+String takeStartGuardNote(List tests, Map guard) {
+    synchronized (tests) {
+        def note = guard.note
+        guard.note = null
+        return note
+    }
+}
+
+// True when the state changed between known and unknown (clusterBusyReason). Starts as known, so a
+// cluster whose samples work never logs this.
+@com.cloudbees.groovy.cps.NonCPS
+Boolean startGuardUnknownChanged(List tests, Map guard, Boolean unknown) {
+    synchronized (tests) {
+        def changed = guard.unknown != unknown
+        guard.unknown = unknown
+        return changed
+    }
+}
+
+// Seconds until the next start next to running tests is allowed on the cluster, at least 0.
+@com.cloudbees.groovy.cps.NonCPS
+Integer rampUpLeftSeconds(List tests, Map guard) {
+    synchronized (tests) {
+        def left = guard.admitAfterStart * 1000L - (System.currentTimeMillis() - guard.lastStart)
+        return left > 0 ? ((left / 1000L) as Integer) + 1 : 0
+    }
+}
+
+// Closes a wait still open when the tests ran out and returns the cluster's load waits.
+@com.cloudbees.groovy.cps.NonCPS
+Map finishStartGuard(List tests, Map guard) {
+    synchronized (tests) {
+        if (guard.waitingSince != null) {
+            guard.waitedMillis += System.currentTimeMillis() - guard.waitingSince
+            guard.waitingSince = null
+        }
+        return [count: guard.waits, seconds: (guard.waitedMillis / 1000L) as Integer]
+    }
+}
+
+@com.cloudbees.groovy.cps.NonCPS
+Boolean holdsAny(List held, List locks) {
+    for (lock in (locks ?: [])) {
+        if (held.contains(lock)) {
+            return true
+        }
+    }
+    return false
+}
+
+// A test that failed next to other tests (runTest with retryAlone) goes back to the queue as an
+// ownCluster test, so its retry runs alone. Done here, under the lock and after `running` is
+// cleared, so no slot can claim the retry while this slot still counts it as running.
+@com.cloudbees.groovy.cps.NonCPS
+void markTestFinished(List tests, Integer testId) {
+    synchronized (tests) {
+        def test = tests[testId]
+        test.running = false
+        if (test.requeueAlone) {
+            test.requeueAlone = false
+            test.retriedAlone = true
+            test.ownCluster = true
+            test.result = 'skipped'
+        }
+    }
+}
+
+@com.cloudbees.groovy.cps.NonCPS
+void markTestForRetryAlone(List tests, Integer testId, Integer attemptsDone) {
+    synchronized (tests) {
+        tests[testId].requeueAlone = true
+        tests[testId].attemptsDone = attemptsDone
+    }
+}
+
+// The clusters the pending tests can use at the same time: one per ownCluster test, and the others
+// perCluster to a cluster.
+@com.cloudbees.groovy.cps.NonCPS
+Integer clustersNeeded(List tests, Integer perCluster) {
+    synchronized (tests) {
+        def pending = tests.findAll { test -> test.result == 'skipped' }
+        def own = pending.count { test -> test.ownCluster } as Integer
+        def shared = pending.size() - own
+        return own + (int) Math.ceil(shared / (double) perCluster)
+    }
+}
+
+@com.cloudbees.groovy.cps.NonCPS
+Integer countSkippedTests(List tests) {
+    synchronized (tests) {
+        return tests.count { test -> test.result == 'skipped' } as Integer
     }
 }
 
@@ -735,29 +1054,64 @@ void runTest(Map testConfig) {
     def clusterSuffix = testConfig.clusterSuffix
     def retries = (testConfig.retries ?: 1) as Integer
     def maxAttempts = retries + 1
+    def testTimeoutMinutes = (testVariables.test_timeout_minutes ?: 60) as Integer
     def timeStart = System.currentTimeMillis()
+    def finalResult = 'failure'
+    // A retry that runs alone after a failure next to other tests continues the attempt count.
+    def firstAttempt = ((testVariables.tests[testId].attemptsDone ?: 0) as Integer) + 1
+    def timeBefore = (firstAttempt > 1) ? ((testVariables.tests[testId].time ?: 0) as Double) : 0
+    def retriedAlone = testVariables.tests[testId].retriedAlone
+    def requeued = false
 
-    updateTestResult(testVariables.tests, testId, "failure")
+    updateTestResult(testVariables.tests, testId, 'failure')
+    if (testVariables.allure && firstAttempt > 1) {
+        // The retry may run on another agent: keep the results of the earlier attempts.
+        try {
+            unstash "allure-${testName}"
+        } catch (ignored) {
+        }
+    }
 
     try {
-        for (int attempt = 1; attempt <= maxAttempts; attempt++) {
-            echo "The ${testName} test was started on cluster ${getClusterFullName(testVariables.cluster_name, clusterSuffix)} (attempt ${attempt}/${maxAttempts})!"
+        if (testVariables.allure) {
+            // Marks the results of this call: every attempt here runs on this cluster and slot.
+            sh label: "${testName}: mark the start of its Allure results", script: "mkdir -p source/e2e-tests/allure-results && touch source/e2e-tests/allure-results/.${testName}.attempt"
+        }
+        for (int attempt = firstAttempt; attempt <= maxAttempts; attempt++) {
+            echo "The ${testName} test was started on cluster ${getClusterFullName(testVariables.cluster_name, clusterSuffix)} (attempt ${attempt}/${maxAttempts}, timeout ${testTimeoutMinutes} min)!"
 
             def exitCode = 1
+            def timedOut = false
+            def attemptStart = System.currentTimeMillis()
             try {
-                timeout(time: 90, unit: 'MINUTES') {
-                    def exports = getExportedVariablesForTests(testVariables, clusterSuffix)
-                    def command = defineTestCommand(testVariables, testName)
+                def exports = getExportedVariablesForTests(testVariables, clusterSuffix)
+                def command = defineTestCommand(testVariables, testName)
+                // One Allure results folder per test: slots on a cluster share one checkout.
+                def allureExports = testVariables.allure ? "export ALLURE_RESULTS_DIR=e2e-tests/allure-results/${testName}" : ''
 
+                timeout(time: testTimeoutMinutes, unit: 'MINUTES') {
                     exitCode = sh(
+                        label: "${testName} on ${getClusterFullName(testVariables.cluster_name, clusterSuffix)} (attempt ${attempt}/${maxAttempts})",
                         script: """
                             cd source
                             ${exports}
+                            ${testConfig.slotExports ?: ''}
+                            ${allureExports}
+                            ${testVariables.pre_test_sh ?: ''}
                             ${command}
                         """,
                         returnStatus: true
                     )
                 }
+            } catch (org.jenkinsci.plugins.workflow.steps.FlowInterruptedException exc) {
+                // Only the per-test timeout above can fire after testTimeoutMinutes. Anything earlier
+                // is a user abort or an outer timeout, and must stop the runner instead of being
+                // counted as a test failure.
+                if (System.currentTimeMillis() - attemptStart < testTimeoutMinutes * 60000L) {
+                    throw exc
+                }
+                timedOut = true
+                echo "The ${testName} test timed out after ${testTimeoutMinutes} minutes"
             } catch (exc) {
                 echo "Error occurred while running test ${testName}: ${exc}"
             }
@@ -767,15 +1121,40 @@ void runTest(Map testConfig) {
                     artifactFileName(testVariables, testName),
                     testVariables.git_short_commit
                 )
-                updateTestResult(testVariables.tests, testId, "passed")
+                updateTestResult(testVariables.tests, testId, 'passed')
+                if (retriedAlone) {
+                    echo "The ${testName} test passed alone after failing next to other tests. If this repeats, check the cluster load and the timeline; tag it ownCluster or with a lock in tests.yaml only for cluster-wide state."
+                }
                 return
             }
 
-            echo "The ${testName} test failed with exit code ${exitCode} on attempt ${attempt}/${maxAttempts}"
+            if (!timedOut) {
+                echo "The ${testName} test failed with exit code ${exitCode} on attempt ${attempt}/${maxAttempts}"
+            }
             try {
-                testVariables.libraries.tools.kubernetesCleanupFailedTestNamespaces(testVariables, testName, clusterSuffix)
+                if (testConfig.sharedClusterKubeconfig) {
+                    // Other tests run on this cluster: delete only this test's namespaces.
+                    testVariables.libraries.tools.kubectlDeleteTestNamespaces(testConfig.sharedClusterKubeconfig, testName)
+                } else {
+                    testVariables.libraries.tools.kubectlCleanupFailedNamespaces(testVariables, testName, clusterSuffix)
+                }
+            } catch (org.jenkinsci.plugins.workflow.steps.FlowInterruptedException exc) {
+                throw exc
             } catch (cleanupErr) {
                 echo "Warning: failed to cleanup namespaces for ${testName}: ${cleanupErr}"
+            }
+
+            if (timedOut) {
+                // A hung test usually hangs again; retrying would hold the cluster for another full timeout.
+                finalResult = 'error'
+                break
+            }
+
+            if (attempt < maxAttempts && testConfig.retryAlone) {
+                echo "The ${testName} test failed next to other tests: its retry will run alone on a cluster"
+                markTestForRetryAlone(testVariables.tests, testId, attempt)
+                requeued = true
+                return
             }
 
             if (attempt < maxAttempts) {
@@ -789,15 +1168,20 @@ void runTest(Map testConfig) {
             }
         }
 
+        updateTestResult(testVariables.tests, testId, finalResult)
+
+        def failureMessage = finalResult == 'error' ?
+            "Test ${testName} timed out after ${testTimeoutMinutes} minutes" :
+            "Test ${testName} failed after ${maxAttempts} attempts"
         catchError(
             buildResult: 'FAILURE',
             stageResult: 'FAILURE',
-            message: "Test ${testName} failed after ${maxAttempts} attempts"
+            message: failureMessage
         ) {
-            error("Test ${testName} failed after ${maxAttempts} attempts")
+            error(failureMessage)
         }
     } finally {
-        updateTestTime(testVariables.tests, testId, elapsedSeconds(System.currentTimeMillis() - timeStart))
+        updateTestTime(testVariables.tests, testId, timeBefore + elapsedSeconds(System.currentTimeMillis() - timeStart))
         try {
             pushLogFile(testName, [
                 sourceDir     : 'source',
@@ -806,7 +1190,338 @@ void runTest(Map testConfig) {
         } catch (logErr) {
             echo "Warning: failed to push log for ${testName}: ${logErr}"
         }
-        echo "The ${testName} test was finished!"
+        stash name: "report-${testName}", includes: "source/e2e-tests/reports/${testName}.*", allowEmpty: true
+        if (testVariables.allure) {
+            // As in the operator PR checks: the Allure timeline shows one row per cluster and one lane
+            // per slot, instead of the agent's hostname and the pytest process. Done here so that an
+            // attempt killed by the job timeout or an abort is labeled too.
+            try {
+                testVariables.libraries.tools.labelAllureResults(
+                    "source/e2e-tests/allure-results/${testName}",
+                    "source/e2e-tests/allure-results/.${testName}.attempt",
+                    getClusterFullName(testVariables.cluster_name, clusterSuffix),
+                    testConfig.slotName ?: "${clusterSuffix}-slot1",
+                    // The slot waited for the cluster load before this call's first attempt.
+                    testConfig.loadWaitSeconds ? formatDuration(testConfig.loadWaitSeconds) : ''
+                )
+            } catch (labelErr) {
+                echo "Warning: failed to label the Allure results of ${testName}: ${labelErr}"
+            }
+            stash name: "allure-${testName}", includes: "source/e2e-tests/allure-results/${testName}/**", allowEmpty: true
+        }
+        if (!requeued) {
+            echo "The ${testName} test was finished!"
+        }
+    }
+}
+
+// tests_per_cluster as a number of at least 1. The jobs pass the TESTS_PER_CLUSTER choice parameter
+// as it comes, a String.
+Integer testsPerCluster(Map testVariables) {
+    def value = (testVariables.tests_per_cluster ?: 1) as Integer
+    return value < 1 ? 1 : value
+}
+
+// Cluster load sampling settings from testVariables.cluster_load, or [:] when it is off. On by
+// default, as in the operator PR checks; cluster_load: [enabled: false] turns it off. Defaults:
+// [enabled: true, interval_seconds: 30, cpu_percent: 90, memory_percent: 70, high_after_seconds: 120,
+//  admit_cpu_percent: 60, admit_memory_percent: 60, admit_after_start_seconds: 120]
+// A cluster counts as highly loaded when its busiest node stays at the CPU or memory percent for
+// high_after_seconds without a break. The load goes into the Allure report and one log line.
+// With several tests per cluster the samples also drive the start guard (claimNextTestForSlot):
+// next to running tests, a slot does not start a test while the busiest node is at
+// admit_cpu_percent CPU or admit_memory_percent memory, a pod is Unschedulable for lack of room, or
+// a node is lost, in the last two samples, nor within admit_after_start_seconds of the previous
+// start on the cluster.
+Map clusterLoadSettings(Map testVariables) {
+    def cfg = testVariables.cluster_load
+    if (cfg == false || (cfg instanceof Map && cfg.enabled == false)) {
+        return [:]
+    }
+    if (!(cfg instanceof Map)) {
+        cfg = [:]
+    }
+    return [
+        interval       : (cfg.interval_seconds ?: 30) as Integer,
+        cpu            : (cfg.cpu_percent ?: 90) as Integer,
+        memory         : (cfg.memory_percent ?: 70) as Integer,
+        highAfter      : (cfg.high_after_seconds ?: 120) as Integer,
+        admitCpu       : (cfg.admit_cpu_percent ?: 60) as Integer,
+        admitMemory    : (cfg.admit_memory_percent ?: 60) as Integer,
+        admitAfterStart: (cfg.admit_after_start_seconds ?: 120) as Integer
+    ]
+}
+
+String formatDuration(def seconds) {
+    def total = (seconds ?: 0) as Integer
+    def rest = total % 60
+    def minutes = ((total - rest) / 60) as Integer
+    return minutes > 0 ? (rest > 0 ? "${minutes}m${rest}s" : "${minutes}m") : "${rest}s"
+}
+
+@com.cloudbees.groovy.cps.NonCPS
+void recordClusterLoad(Map testVariables, String clusterSuffix, String line) {
+    synchronized (testVariables) {
+        if (testVariables.cluster_load_summary == null) {
+            testVariables.cluster_load_summary = [:]
+        }
+        testVariables.cluster_load_summary[clusterSuffix] = line
+    }
+}
+
+// Runs up to tests_per_cluster tests at the same time on one cluster. Each slot takes the next test
+// from the shared queue, so a slot that finishes a short test starts the next one at once. Tests
+// tagged ownCluster or with locks in tests.yaml are kept apart, see claimNextTestForSlot. With
+// load sampling on (load from startClusterLoad), the start guard holds new tests while the
+// cluster is busy.
+void runTestSlots(String clusterSuffix, Map testVariables, String clusterKubeconfig, Map load = [:]) {
+    def slots = testsPerCluster(testVariables)
+    def startDelay = (testVariables.slot_start_delay_seconds ?: 0) as Integer
+    def branches = [:]
+    def clusterName = getClusterFullName(testVariables.cluster_name, clusterSuffix)
+    def guard = load?.guard
+    // A slot that waits sleeps in one labeled step (waitForSlotChange). It wakes up when the guard
+    // state says free or when a test on the cluster finished: every slot touches this file then.
+    def stateFile = guard ? "${env.WORKSPACE}/${load.samples}.busy" : ''
+    def staleSeconds = guard ? 3 * (load.settings.interval as Integer) + 40 : 0
+    def finishedMarker = "${env.WORKSPACE}/slots-${clusterSuffix}.finished"
+
+    echo "Running up to ${slots} tests at a time on ${clusterName}"
+
+    for (int i = 1; i <= slots; i++) {
+        def slotIndex = i
+        def slotDir = "${clusterKubeconfig}-slot${slotIndex}"
+        def slotName = "${clusterSuffix}-slot${slotIndex}"
+
+        branches["${clusterSuffix}-slot${slotIndex}"] = {
+            if (startDelay > 0 && slotIndex > 1) {
+                sleep(time: startDelay * (slotIndex - 1), unit: 'SECONDS')
+            }
+
+            def loadWait = 0
+            def lastState = null
+            while (true) {
+                def checked = guard ? loadCheckDue(testVariables.tests, clusterSuffix, guard) : false
+                def busy = checked ? clusterBusyReason(testVariables, load, clusterName, lastState) : null
+                lastState = null
+                def testId = claimNextTestForSlot(testVariables.tests, clusterSuffix, guard, checked, busy)
+                def note = guard ? takeStartGuardNote(testVariables.tests, guard) : null
+                if (note) {
+                    echo "${clusterName}: ${note}"
+                }
+                if (testId == null) {
+                    break
+                }
+                if (testId < 0) {
+                    // Tests are left, but an ownCluster test or a lock (-1), the cluster load (-2) or a
+                    // test that just started (-3) keeps this slot waiting. loadWait counts this slot's
+                    // own waits, so the tests' waits do not add up to the cluster's wait total.
+                    if (testId == -3) {
+                        def left = rampUpLeftSeconds(testVariables.tests, guard)
+                        waitForSlotChange("${slotName}: waiting ${left}s after the previous start on ${clusterName}", left)
+                        continue
+                    }
+                    if (testId == -2) {
+                        def waitStart = System.currentTimeMillis()
+                        lastState = waitForSlotChange("${slotName}: waiting for the cluster load (${busy})", 300,
+                            stateFile, staleSeconds, finishedMarker)
+                        loadWait += ((System.currentTimeMillis() - waitStart) / 1000L) as Integer
+                        continue
+                    }
+                    // A lock can be held by a test on another cluster, which does not touch this
+                    // cluster's marker: check again after a minute at most.
+                    waitForSlotChange("${slotName}: waiting for an ownCluster test or a lock", 60, '', 0, finishedMarker)
+                    continue
+                }
+                def waited = loadWait
+                loadWait = 0
+                try {
+                    runSlotTest(testVariables, testId, clusterSuffix, clusterKubeconfig, slotDir, slotName, waited)
+                } finally {
+                    markTestFinished(testVariables.tests, testId)
+                }
+                sh(label: "${slotName}: ${testVariables.tests[testId].name} finished", script: "touch '${finishedMarker}'")
+            }
+        }
+    }
+
+    parallel branches
+}
+
+// Waits up to maxSeconds in one labeled step, so a waiting slot is one row in the step list
+// instead of a Sleep and a Read file row every 30s. Ends early when stateFile holds a recent "free"
+// or "unknown" state (newer than staleSeconds), or when finishedMarker changes. Returns the last
+// state line for clusterBusyReason, or null.
+String waitForSlotChange(String label, Integer maxSeconds, String stateFile = '', Integer staleSeconds = 0, String finishedMarker = '') {
+    def output = ''
+    withEnv(["WAIT_MAX=${maxSeconds > 0 ? maxSeconds : 1}", "WAIT_STATE=${stateFile}", "WAIT_STALE_SECONDS=${staleSeconds}", "WAIT_MARKER=${finishedMarker}"]) {
+        output = sh(label: label, returnStdout: true, script: '''
+            set +x
+            ref=$(mktemp)
+            end=$(($(date +%s) + WAIT_MAX))
+            while :; do
+                now=$(date +%s)
+                if [ -n "$WAIT_STATE" ] && [ -f "$WAIT_STATE" ]; then
+                    read -r epoch state < "$WAIT_STATE" || true
+                    case "$epoch" in '' | *[!0-9]*) epoch=0 ;; esac
+                    if [ "$epoch" -ge $((now - WAIT_STALE_SECONDS)) ] && { [ "$state" = free ] || [ "$state" = unknown ]; }; then
+                        break
+                    fi
+                fi
+                if [ -n "$WAIT_MARKER" ] && [ -n "$(find "$WAIT_MARKER" -newer "$ref" 2>/dev/null)" ]; then
+                    break
+                fi
+                left=$((end - now))
+                if [ "$left" -le 0 ]; then
+                    break
+                fi
+                if [ "$left" -gt 10 ]; then
+                    left=10
+                fi
+                sleep "$left"
+            done
+            rm -f "$ref"
+            if [ -n "$WAIT_STATE" ]; then
+                cat "$WAIT_STATE" 2>/dev/null || true
+            fi
+        ''').trim()
+    }
+    return output ?: null
+}
+
+// One test in a slot: its own kubeconfig and helm home, then only its own namespaces are deleted.
+// loadWaitSeconds: how long the slot waited for the cluster load before it started the test.
+void runSlotTest(Map testVariables, Integer testId, String clusterSuffix, String clusterKubeconfig, String slotDir, String slotName, Integer loadWaitSeconds = 0) {
+    def testName = testVariables.tests[testId].name
+
+    // A fresh kubeconfig per test: the harness writes the test namespace into its context.
+    // A helm home per slot: deploy_s3_storage runs `helm repo remove/add`, which races in a shared one.
+    sh label: "${slotName}: kubeconfig and helm home for ${testName}", script: """
+        rm -rf '${slotDir}'
+        mkdir -p '${slotDir}'
+        cp '${clusterKubeconfig}' '${slotDir}/kubeconfig'
+    """
+
+    // CLEAN_NAMESPACE=1 would delete every namespace, including those of the running tests.
+    def ownCluster = testVariables.tests[testId].ownCluster
+    def clusterWide = testVariables.cluster_wide == 'YES'
+    def operatorExports = (clusterWide && !ownCluster) ? """
+            export OPERATOR_NS="${testName}-\$(head -c 3 /dev/urandom | od -An -tx1 | tr -d ' \\n')-op"
+            export SHARED_CLUSTER=1
+    """ : ''
+    runTest(
+        testId: testId,
+        clusterSuffix: clusterSuffix,
+        testVariables: testVariables,
+        retries: testVariables.retries ?: 1,
+        retryAlone: !ownCluster && testsPerCluster(testVariables) > 1,
+        sharedClusterKubeconfig: clusterKubeconfig,
+        slotName: slotName,
+        loadWaitSeconds: loadWaitSeconds,
+        slotExports: """
+            export KUBECONFIG='${slotDir}/kubeconfig'
+            export HELM_CONFIG_HOME='${slotDir}/helm'
+            export HELM_CACHE_HOME='${slotDir}/helm-cache'
+            export DELETE_CRD_ON_START=0
+            export CLEAN_NAMESPACE=0
+            export SKIP_DELETE=1
+            ${operatorExports}
+        """.stripIndent().trim()
+    )
+
+    try {
+        testVariables.libraries.tools.kubectlDeleteTestNamespaces(clusterKubeconfig, testName)
+        if (ownCluster) {
+            if (!testVariables.platform_cert_manager) {
+                testVariables.libraries.tools.kubectlDeleteCertManager(clusterKubeconfig)
+            }
+            if (clusterWide) {
+                testVariables.libraries.tools.kubectlDeleteClusterWideOperator(clusterKubeconfig, "${testVariables.operator}-operator")
+            }
+        }
+    } catch (org.jenkinsci.plugins.workflow.steps.FlowInterruptedException exc) {
+        throw exc
+    } catch (cleanupErr) {
+        echo "Warning: failed to delete namespaces of ${testName}: ${cleanupErr}"
+    }
+}
+
+// Starts load sampling on a new cluster. Returns the state that finishClusterLoad needs, or [:].
+Map startClusterLoad(Map testVariables, String clusterSuffix, String kubeconfig) {
+    def settings = clusterLoadSettings(testVariables)
+    if (!settings) {
+        return [:]
+    }
+    // Not *.txt: the pilot archives *.txt, and the samples belong in the Allure report only.
+    // guard: the start guard state of the cluster, changed under the tests lock.
+    def load = [
+        tools   : testVariables.libraries.tools,
+        limits  : [cpu: settings.cpu, memory: settings.memory, interval: settings.interval],
+        settings: settings,
+        samples : "cluster-load-${clusterSuffix}.samples",
+        guard   : [admitAfterStart: settings.admitAfterStart, lastStart: 0L, waitingSince: null,
+                   waits: 0, waitedMillis: 0L, note: null, unknown: false]
+    ]
+    try {
+        load.tools.startNodeMetricsSampler(kubeconfig, "${env.WORKSPACE}/${load.samples}", settings.interval,
+            settings.admitCpu, settings.admitMemory)
+        return load
+    } catch (org.jenkinsci.plugins.workflow.steps.FlowInterruptedException exc) {
+        throw exc
+    } catch (loadErr) {
+        echo "Warning: cluster load sampling did not start: ${loadErr}"
+    }
+    return [:]
+}
+
+// Why a slot must not start a test next to the running ones, or null when the cluster has room.
+// Without node samples (no metrics-server) the guard checks only Unschedulable pods. Without a
+// recent state from the sampler (it stopped or never wrote one) the cluster is busy.
+// known: the state line a wait step already read, or null to read it now.
+String clusterBusyReason(Map testVariables, Map load, String clusterName, String known = null) {
+    def state = load.tools.clusterBusyState("${env.WORKSPACE}/${load.samples}", load.settings.interval, known)
+    if (state == null) {
+        return 'no recent state from the load sampler'
+    }
+    def unknown = state == 'unknown'
+    // An Unschedulable reason says nothing about the node samples: keep the last known/unknown.
+    if (!state.startsWith('unschedulable') && startGuardUnknownChanged(testVariables.tests, load.guard, unknown)) {
+        echo unknown ?
+            "${clusterName}: no node load samples (no metrics-server?), starting tests without the node load check" :
+            "${clusterName}: node load samples are back"
+    }
+    return (unknown || state == 'free') ? null : state
+}
+
+// Stops sampling, prints one line with the cluster's load and stashes the samples, which
+// publishAllureReport adds to each test case. Never fails the build.
+void finishClusterLoad(Map testVariables, String clusterSuffix, Map load) {
+    if (!load) {
+        return
+    }
+    def clusterName = getClusterFullName(testVariables.cluster_name, clusterSuffix)
+    try {
+        load.tools.stopNodeMetricsSampler("${env.WORKSPACE}/${load.samples}")
+        def s = load.tools.clusterLoadSummary("${env.WORKSPACE}/${load.samples}", load.limits)
+        def waits = finishStartGuard(testVariables.tests, load.guard)
+        def waitsText = "start waits: ${waits.count}" + (waits.count > 0 ? ", ${formatDuration(waits.seconds)} total" : '')
+        if (s.samples == '0') {
+            echo "Cluster load on ${clusterName}: no samples (is metrics-server running?), ${waitsText}"
+            return
+        }
+
+        def settings = load.settings
+        def high = (s.cpu_longest as Integer) >= settings.highAfter || (s.mem_longest as Integer) >= settings.highAfter
+        def line = "${high ? 'HIGH ' : ''}busiest node CPU peak ${s.cpu_peak}% " +
+            "(${formatDuration(s.cpu_over)} at ${settings.cpu}%+), memory peak ${s.mem_peak}% " +
+            "(${formatDuration(s.mem_over)} at ${settings.memory}%+), cluster average CPU peak ${s.cluster_cpu_peak}%, ${waitsText}"
+        echo "Cluster load on ${clusterName}: ${line}"
+        recordClusterLoad(testVariables, clusterSuffix, line)
+        stash name: "cluster-load-${clusterSuffix}", includes: "${load.samples}*", allowEmpty: true
+    } catch (org.jenkinsci.plugins.workflow.steps.FlowInterruptedException exc) {
+        throw exc
+    } catch (loadErr) {
+        echo "Warning: cluster load report failed: ${loadErr}"
     }
 }
 
@@ -816,53 +1531,73 @@ void clusterRunner(String clusterSuffix, Map testVariables) {
     def clusterCfg = [
         clusterName     : testVariables.cluster_name,
         clusterSuffix   : clusterSuffix,
-        product         : testVariables.operator,
+        product         : "${testVariables.operator}-operator",
         platformVersion : testVariables.platform_version,
         platformChannel : testVariables.platform_channel,
         machineType     : testVariables.machine_type,
-        workerCountMin  : testVariables.worker_min_count ?: 4,
-        workerCountMax  : testVariables.worker_max_count ?: 6,
-        region          : testVariables.region ?: "",
-        zone            : testVariables.zone ?: "",
+        region          : testVariables.region ?: '',
+        zone            : testVariables.zone ?: '',
+        hugepages       : testVariables.hugepages ?: false,
         kubeconfig      : "${testVariables.kubeconfigPath}/${getClusterFullName(testVariables.cluster_name, clusterSuffix)}",
-        debug           : testVariables.debug
+        platformArch    : testVariables.platform_arch ?: ''
     ]
 
-    if (testVariables.platform_provider.toLowerCase() == "rancher") {
+    def platform = testVariables.platform.toLowerCase()
+
+    if (platform == 'rancher') {
         clusterCfg.rancherVersion = testVariables.rancher_version
         clusterCfg.certManagerVersion = testVariables.cert_manager_version
+        clusterCfg.deleteAfterHours = 6
+        clusterCfg.workerCount = testVariables.worker_count ?: 4
     }
 
-    def createCluster = { testVariables.libraries[testVariables.platform_provider].createCluster(clusterCfg) }
+    // Retries, and cleanup of a failed attempt, are done inside each provider's createCluster.
+    def createCluster = { testVariables.libraries[platform].createCluster(clusterCfg, testVariables.libraries) }
     def clusterCleanup = {
         if (testVariables.skip_kubeconfig) {
             return
         }
-        testVariables.libraries.tools.kubernetesCleanupCluster(clusterCfg.kubeconfig)
+        testVariables.libraries.tools.kubectlCleanupCluster(clusterCfg.kubeconfig)
     }
-    def shutdownCluster = { testVariables.libraries[testVariables.platform_provider].shutdownCluster(clusterCfg) }
+    def shutdownCluster = { testVariables.libraries[platform].shutdownCluster(clusterCfg, testVariables.libraries) }
+    def load = [:]
 
     try {
-        while (true) {
-            def testId = claimNextSkippedTest(testVariables.tests, clusterSuffix)
-            if (testId == null) {
-                break
-            }
-
+        // The cluster is created before a test is claimed, so a failed creation leaves every test in
+        // the queue for the other runners instead of recording one of them as failed.
+        while (countSkippedTests(testVariables.tests) > 0) {
             if (!clusterCreated) {
                 clusterCreated = true
                 createdClusters.add(clusterSuffix)
                 addCluster(testVariables.clusters, clusterSuffix)
 
-                echo "=========================[ Cleanup existing cluster ${getClusterFullName(testVariables.cluster_name, clusterSuffix)} ]========================="  
+                echo "=========================[ Cleanup existing cluster ${getClusterFullName(testVariables.cluster_name, clusterSuffix)} ]========================="
                 try {
                     shutdownCluster.call()
+                } catch (org.jenkinsci.plugins.workflow.steps.FlowInterruptedException e) {
+                    throw e
                 } catch (Exception e) {
                     echo "Cluster shutdown failed, maybe cluster does not exist or is already deleted: ${e.getMessage()}"
                 }
 
                 echo "=========================[ Creating cluster ${getClusterFullName(testVariables.cluster_name, clusterSuffix)} ]========================="
                 createCluster.call()
+                if (testVariables.skip_kubeconfig) {
+                    sh(returnStatus: true, script: "kubectl config view --raw > '${clusterCfg.kubeconfig}'")
+                }
+                // cert-manager installed with the cluster (Rancher) belongs to the platform.
+                testVariables.platform_cert_manager = testVariables.libraries.tools.kubectlHasCertManager(clusterCfg.kubeconfig)
+                load = startClusterLoad(testVariables, clusterSuffix, clusterCfg.kubeconfig)
+            }
+
+            if (testsPerCluster(testVariables) > 1) {
+                runTestSlots(clusterSuffix, testVariables, clusterCfg.kubeconfig, load)
+                break
+            }
+
+            def testId = claimNextSkippedTest(testVariables.tests, clusterSuffix)
+            if (testId == null) {
+                break
             }
 
             runTest(
@@ -873,6 +1608,7 @@ void clusterRunner(String clusterSuffix, Map testVariables) {
             )
         }
     } finally {
+        finishClusterLoad(testVariables, clusterSuffix, load)
         // Each cluster contains only suffix
         createdClusters.each { cluster ->
             try {
@@ -887,21 +1623,24 @@ void clusterRunner(String clusterSuffix, Map testVariables) {
 }
 
 void clusterRunnerWithProviderCredentials(String clusterSuffix, Map testVariables) {
-    def provider = testVariables.platform_provider.toLowerCase()
+    def platform = testVariables.platform.toLowerCase()
 
-    if (provider == "eks") {
-        withCredentials([aws(
-            credentialsId: 'eks-cicd',
-            accessKeyVariable: 'AWS_ACCESS_KEY_ID',
-            secretKeyVariable: 'AWS_SECRET_ACCESS_KEY'
-        )]) {
+    if (platform == 'eks') {
+        withCredentials([
+            aws(
+                credentialsId: 'eks-cicd',
+                accessKeyVariable: 'AWS_ACCESS_KEY_ID',
+                secretKeyVariable: 'AWS_SECRET_ACCESS_KEY'
+            ),
+            file(credentialsId: 'eks-conf-file', variable: 'EKS_CONF_FILE')
+        ]) {
             clusterRunner(clusterSuffix, testVariables)
         }
         return
     }
 
-    if (provider == "doks") {
-        withCredentials([string(credentialsId: 'DOKS_TOKEN', variable: 'DIGITALOCEAN_ACCESS_TOKEN')]) {
+    if (platform == 'doks') {
+        testVariables.libraries.credentials.withDOKSCredentials {
             clusterRunner(clusterSuffix, testVariables)
         }
         return
@@ -912,15 +1651,33 @@ void clusterRunnerWithProviderCredentials(String clusterSuffix, Map testVariable
 
 Map buildParallelClusterStages(Map testVariables) {
     def parallelStages = [:]
+    def pendingTests = countSkippedTests(testVariables.tests ?: [])
+    def perCluster = testsPerCluster(testVariables)
 
-    testVariables.clusters = testVariables.clusters ?: []
-    testVariables.numClusters = testVariables.numClusters ?: 1
-    testVariables.clusterCfg = testVariables.clusterCfg ?: [:]
-    testVariables.kubeconfigPath = testVariables.kubeconfigPath ?: "/tmp"
-    testVariables.retries = testVariables.retries ?: 1
+    // Never start more agents and clusters than the pending tests can use at the same time.
+    def maxClusters = testVariables.numClusters as Integer
+    def needed = clustersNeeded(testVariables.tests ?: [], perCluster)
+    def clusterCount = needed < maxClusters ? needed : maxClusters
+    echo "Starting ${clusterCount} of ${maxClusters} clusters for ${pendingTests} pending tests (${perCluster} per cluster)"
 
-    for (int i = 1; i <= testVariables.numClusters; i++) {
-        def clusterSuffix = "cluster${i}"
+    if (clusterCount > 0) {
+        prepareTestSources(testVariables)
+    }
+
+    // Always declare every cluster branch so the stage view keeps the same columns between builds;
+    // branches that are not needed are shown as skipped instead of disappearing.
+    for (int i = 1; i <= maxClusters; i++) {
+        def clusterSuffix = "${testVariables.cluster_suffix_prefix ?: 'cluster'}${i}"
+
+        if (i > clusterCount) {
+            parallelStages[clusterSuffix] = {
+                stage(clusterSuffix) {
+                    echo "SKIP: ${clusterSuffix} is not needed, ${clusterCount} clusters run the ${pendingTests} pending tests."
+                    org.jenkinsci.plugins.pipeline.modeldefinition.Utils.markStageSkippedForConditional(clusterSuffix)
+                }
+            }
+            continue
+        }
 
         parallelStages[clusterSuffix] = {
             stage(clusterSuffix) {
@@ -931,7 +1688,7 @@ Map buildParallelClusterStages(Map testVariables) {
                             testVariables.libraries,
                             testVariables.test_executor_type,
                             testVariables.operator,
-                            testVariables.platform_provider,
+                            testVariables.platform,
                             testVariables.platform_version
                         )
                         clusterRunnerWithProviderCredentials(clusterSuffix, testVariables)
@@ -947,8 +1704,8 @@ Map buildParallelClusterStages(Map testVariables) {
 }
 
 String formatTime(def time) {
-    if (!time || time == "N/A") {
-        return "N/A"
+    if (!time || time == 'N/A') {
+        return 'N/A'
     }
 
     try {
@@ -957,7 +1714,7 @@ String formatTime(def time) {
         def minutes = ((totalSeconds % 3600) / 60) as Integer
         def seconds = (totalSeconds % 60) as Integer
 
-        return String.format("%02d:%02d:%02d", hours, minutes, seconds)
+        return String.format('%02d:%02d:%02d', hours, minutes, seconds)
     } catch (Exception e) {
         println("Error converting time: ${e.message}")
         return time.toString()
@@ -972,7 +1729,7 @@ void pushLogFile(String testName, Map config = [:]) {
 
     echo "Push logfile ${logFileName} to S3!"
     withCredentials([aws(credentialsId: 'AMI/OVF', accessKeyVariable: 'AWS_ACCESS_KEY_ID', secretKeyVariable: 'AWS_SECRET_ACCESS_KEY')]) {
-        sh """
+        sh label: "Push ${logFileName} to S3", script: """
             S3_PATH=s3://percona-jenkins-artifactory-public/\$JOB_NAME/${gitShortCommit}
             if [ ! -f ${logFilePath} ]; then
                 mkdir -p ${sourceDir}/e2e-tests/logs
@@ -1003,12 +1760,17 @@ void normalizeReports(List tests, String sourceDir = 'source') {
     sh "mkdir -p ${reportsDir}"
 
     for (int i = 0; i < tests.size(); i++) {
-        def testName = tests[i]["name"]
-        def testResult = tests[i]["result"]
-        def testTime = tests[i]["time"] ?: 0
+        def testName = tests[i]['name']
+        def testResult = tests[i]['result']
+        def testTime = tests[i]['time'] ?: 0
 
-        if (testResult == "skipped") {
+        if (testResult == 'skipped') {
             continue
+        }
+
+        try {
+            unstash "report-${testName}"
+        } catch (ignored) {
         }
 
         def xmlFile = "${reportsDir}/${testName}.xml"
@@ -1016,12 +1778,12 @@ void normalizeReports(List tests, String sourceDir = 'source') {
 
         // Always collapse to a single testcase per test so python (multi-method) and
         // bash-wrapper tests are counted identically in JUnit. Detail stays in the HTML.
-        def failures = testResult == "failure" ? 1 : 0
-        def errors = testResult == "error" ? 1 : 0
-        def resultElement = ""
-        if (testResult == "failure") {
+        def failures = testResult == 'failure' ? 1 : 0
+        def errors = testResult == 'error' ? 1 : 0
+        def resultElement = ''
+        if (testResult == 'failure') {
             resultElement = '<failure message="Jenkins reported test failure">Jenkins reported this test as failed. See the HTML report for details.</failure>'
-        } else if (testResult == "error") {
+        } else if (testResult == 'error') {
             resultElement = '<error message="Jenkins reported test error">Jenkins reported this test as errored (infrastructure/timeout). See the HTML report for details.</error>'
         }
 
@@ -1038,15 +1800,15 @@ ${resultElement}
             def formattedTime = formatTime(testTime)
             def resultCapitalized
             def logMessage
-            if (testResult == "failure") {
-                resultCapitalized = "Failed"
-                logMessage = "Test did not produce a report"
-            } else if (testResult == "error") {
-                resultCapitalized = "Error"
-                logMessage = "Test errored (infrastructure/timeout) and did not produce a report"
+            if (testResult == 'failure') {
+                resultCapitalized = 'Failed'
+                logMessage = 'Test did not produce a report'
+            } else if (testResult == 'error') {
+                resultCapitalized = 'Error'
+                logMessage = 'Test errored (infrastructure/timeout) and did not produce a report'
             } else {
-                resultCapitalized = "Passed"
-                logMessage = "Test marked as passed (from previous run)"
+                resultCapitalized = 'Passed'
+                logMessage = 'Test marked as passed (from previous run)'
             }
 
             writeFile file: htmlFile, text: """<!DOCTYPE html>
@@ -1094,21 +1856,22 @@ void publishPytestReports(Map config) {
     def tests = config.tests ?: []
     def sourceDir = config.sourceDir ?: 'source'
     def reportHtml = config.reportHtml ?: 'e2e-test-report.html'
-    def reportXml = config.reportXml ?: 'e2e-test-report.xml'
     def gitShortCommit = config.gitShortCommit ?: env.GIT_SHORT_COMMIT
     def gitBranch = config.gitBranch ?: env.GIT_BRANCH
     def title = config.title ?: "PSMDB e2e tests - ${gitBranch} (${gitShortCommit})"
     def pushToS3 = config.containsKey('pushToS3') ? config.pushToS3 : true
 
-    echo "=========================[ Publishing pytest HTML/JUnit reports ]========================="
+    // HTML only. JUnit results come from TestsReport.xml (makeReportJUnit), which the pipelines publish;
+    // publishing a second merged XML here counted every test twice.
+    echo '=========================[ Publishing pytest HTML report ]========================='
 
     def startedTests = tests.findAll { test ->
-        def result = test.containsKey("result") ? test.result : test["result"]
-        result && result != "skipped"
+        def result = test.containsKey('result') ? test.result : test['result']
+        result && result != 'skipped'
     }
 
     if (!startedTests) {
-        echo "No started tests; skipping pytest report merge."
+        echo 'No started tests; skipping pytest report merge.'
         return
     }
 
@@ -1119,15 +1882,13 @@ void publishPytestReports(Map config) {
             export PATH="\$HOME/.local/bin:\$PATH"
             cd ${sourceDir}
             uv run pytest_html_merger -i e2e-tests/reports -o "\$WORKSPACE/${reportHtml}" -t "${title}"
-            uv run junitparser merge --glob 'e2e-tests/reports/*.xml' "\$WORKSPACE/${reportXml}"
         """
 
         if (fileExists(reportHtml)) {
             formatReportDuration(reportHtml)
         }
 
-        junit testResults: reportXml, healthScaleFactor: 1.0, allowEmptyResults: true
-        archiveArtifacts artifacts: "${reportXml}, ${reportHtml}", allowEmptyArchive: true
+        archiveArtifacts artifacts: reportHtml, allowEmptyArchive: true
 
         if (pushToS3 && gitShortCommit && fileExists(reportHtml)) {
             pushReportFile(reportHtml, gitShortCommit)
@@ -1142,7 +1903,7 @@ void publishPytestReports(Map config) {
 }
 
 void makeReport(List tests, Map testVariables) {
-    echo "=========================[ Generating Parameters Report ]========================="
+    echo '=========================[ Generating Parameters Report ]========================='
 
     def pipelineParameters = "testsuite name=${testVariables.job_name}\n"
     testVariables.images.each { key, value ->
@@ -1160,29 +1921,29 @@ void makeReport(List tests, Map testVariables) {
         tests         : tests,
         gitShortCommit: testVariables.git_short_commit,
         gitBranch     : testVariables.git_branch,
-        title         : "PSMDB e2e tests - ${testVariables.git_branch ?: env.GIT_BRANCH} (${testVariables.git_short_commit})"
+        title         : "${testVariables.operator} e2e tests - ${testVariables.git_branch ?: env.GIT_BRANCH} (${testVariables.git_short_commit})"
     )
 }
 
 void makeReportJUnit(List tests, Map testVariables) {
-    echo "=========================[ Generating Test Report ]========================="
+    echo '=========================[ Generating Test Report ]========================='
     def testsReport = "<testsuite name=\"${testVariables.job_name}\">\n"
     tests.each { test ->
         testsReport += '<testcase name="' + test.name + '" time="' + test.time + '"><' + test.result + '/></testcase>\n'
     }
     testsReport += '</testsuite>\n'
 
-    echo "=========================[ Generating Parameters Report ]========================="
+    echo '=========================[ Generating Parameters Report ]========================='
     def pipelineParameters = "testsuite name=${testVariables.job_name}\n"
     testVariables.images.each { key, value ->
         pipelineParameters += "${key}=${value ?: 'e2e_defaults'}\n"
     }
     pipelineParameters += "PLATFORM_VER=${testVariables.platform_version}"
-    if (testVariables.platform == "gke") {
+    if (testVariables.platform == 'gke') {
         pipelineParameters += "\nGKE_RELEASE_CHANNEL=${testVariables.platform_channel}"
     }
 
-    writeFile file: "TestsReport.xml", text: testsReport
+    writeFile file: 'TestsReport.xml', text: testsReport
     writeFile file: 'PipelineParameters.txt', text: pipelineParameters
 
     addSummary(icon: 'symbol-aperture-outline plugin-ionicons-api',
@@ -1192,9 +1953,8 @@ void makeReportJUnit(List tests, Map testVariables) {
 
 void shutdownLeftoverClusters(Map testVariables) {
     def libraries = testVariables.libraries
-    def kubeconfigPath = testVariables.kubeconfigPath ?: '/tmp'
 
-    (testVariables.clusters ?: []).each { clusterSuffix ->
+    testVariables.clusters.each { clusterSuffix ->
         try {
             def clusterCfg = [
                 clusterName  : testVariables.cluster_name,
@@ -1202,17 +1962,109 @@ void shutdownLeftoverClusters(Map testVariables) {
                 region       : testVariables.region,
                 zone         : testVariables.zone,
                 projectId    : testVariables.project_id,
-                kubeconfig   : "${kubeconfigPath}/${getClusterFullName(testVariables.cluster_name, clusterSuffix)}"
+                kubeconfig   : "${testVariables.kubeconfigPath}/${getClusterFullName(testVariables.cluster_name, clusterSuffix)}"
             ]
 
             if (!testVariables.skip_kubeconfig) {
-                libraries.tools.kubernetesCleanupCluster(clusterCfg.kubeconfig)
+                libraries.tools.kubectlCleanupCluster(clusterCfg.kubeconfig)
             }
 
-            libraries[testVariables.platform_provider].shutdownCluster(clusterCfg)
+            libraries[testVariables.platform.toLowerCase()].shutdownCluster(clusterCfg, libraries)
         } catch (err) {
             echo "Cleanup failed for ${clusterSuffix}: ${err}"
         }
+    }
+}
+
+// Adds the load of the cluster a test ran on to each of its Allure test cases. The samples of a
+// cluster are unstashed once; loadSamples remembers which clusters have them.
+void addTestClusterLoad(Map testVariables, String clusterSuffix, String resultsDir, Map settings, Map loadSamples) {
+    if (!clusterSuffix || clusterSuffix == 'NA') {
+        return
+    }
+    try {
+        if (!loadSamples.containsKey(clusterSuffix)) {
+            loadSamples[clusterSuffix] = false
+            unstash "cluster-load-${clusterSuffix}"
+            loadSamples[clusterSuffix] = true
+        }
+        if (loadSamples[clusterSuffix]) {
+            testVariables.libraries.tools.addClusterLoadToAllure(
+                resultsDir,
+                "cluster-load-${clusterSuffix}.samples",
+                [cpu: settings.cpu, memory: settings.memory, interval: settings.interval]
+            )
+        }
+    } catch (org.jenkinsci.plugins.workflow.steps.FlowInterruptedException exc) {
+        throw exc
+    } catch (loadErr) {
+        echo "Warning: no cluster load in the Allure report for ${resultsDir}: ${loadErr}"
+    }
+}
+
+// One Environment entry per cluster on the Allure overview, with the line finishClusterLoad printed.
+void writeClusterLoadEnvironment(Map testVariables, String resultsDir) {
+    def summary = testVariables.cluster_load_summary ?: [:]
+    if (!summary) {
+        return
+    }
+    def lines = ["Tests.per.cluster=${testsPerCluster(testVariables)}"]
+    for (clusterSuffix in summary.keySet().sort()) {
+        lines << "Cluster.load.${clusterSuffix}=${summary[clusterSuffix]}"
+    }
+    def file = "${resultsDir}/environment.properties"
+    def existing = fileExists(file) ? readFile(file).trim() : ''
+    writeFile file: file, text: (existing ? existing + '\n' : '') + lines.join('\n') + '\n'
+}
+
+// Publishes one Allure report from the per-test results that runTest stashes when
+// testVariables.allure is set. The per-test folders are merged into one before publishing:
+// the plugin copies the previous build's history into every results path, so several paths
+// would repeat each history entry in the trend. Tests skipped because they passed in an earlier
+// build have no results here. A publishing problem does not fail the build.
+void publishAllureReport(Map testVariables) {
+    if (!testVariables?.allure || !testVariables.tests) {
+        return
+    }
+
+    def merged = 'source/e2e-tests/allure-results-merged'
+    sh "rm -rf ${merged} && mkdir -p ${merged}"
+    def found = false
+    def loadSettings = clusterLoadSettings(testVariables)
+    def loadSamples = [:]
+    for (int i = 0; i < testVariables.tests.size(); i++) {
+        def testName = testVariables.tests[i].name
+        if (testVariables.tests[i].result == 'skipped') {
+            continue
+        }
+        try {
+            unstash "allure-${testName}"
+        } catch (ignored) {
+            continue
+        }
+        def dir = "source/e2e-tests/allure-results/${testName}"
+        if (sh(returnStatus: true, script: "ls ${dir}/*-result.json >/dev/null 2>&1") == 0) {
+            if (loadSettings) {
+                addTestClusterLoad(testVariables, testVariables.tests[i].cluster, dir, loadSettings, loadSamples)
+            }
+            // Result files have unique names; environment.properties is the same per run.
+            sh "cp -R ${dir}/. ${merged}/"
+            found = true
+        }
+    }
+
+    if (!found) {
+        echo 'No Allure results to publish (operator branches before PR #2726 write none)'
+        return
+    }
+    writeClusterLoadEnvironment(testVariables, merged)
+    try {
+        allure includeProperties: false, results: [[path: merged]]
+    } catch (org.jenkinsci.plugins.workflow.steps.FlowInterruptedException exc) {
+        throw exc
+    } catch (Throwable exc) {
+        // Throwable: a missing plugin raises NoSuchMethodError, which is not an Exception.
+        echo "Warning: failed to publish the Allure report: ${exc}"
     }
 }
 
@@ -1222,7 +2074,7 @@ void finalizeJob(Map testVariables) {
         return
     }
 
-    echo "CLUSTER ASSIGNMENTS\n" +
+    echo 'CLUSTER ASSIGNMENTS\n' +
         (testVariables.tests ?: []).toString()
             .replace('], ', ']\n')
             .replace(']]', ']')
@@ -1232,6 +2084,13 @@ void finalizeJob(Map testVariables) {
         makeReportJUnit(testVariables.tests, testVariables)
         if (testVariables.test_executor_type == 'make') {
             makeReport(testVariables.tests, testVariables)
+        }
+        try {
+            publishAllureReport(testVariables)
+        } catch (org.jenkinsci.plugins.workflow.steps.FlowInterruptedException exc) {
+            throw exc
+        } catch (Throwable exc) {
+            echo "Warning: failed to collect or publish the Allure report: ${exc}"
         }
     }
 

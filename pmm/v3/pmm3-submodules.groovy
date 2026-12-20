@@ -78,7 +78,7 @@ pipeline {
                 stash includes: 'apiCommitSha', name: 'apiCommitSha'
                 stash includes: 'pmmQACommitSha', name: 'pmmQACommitSha'
                 stash includes: 'fbCommitSha', name: 'fbCommitSha'
-                slackSend channel: '#pmm-notifications', color: '#0000FF', message: "[${JOB_NAME}]: v3 build started, URL: ${BUILD_URL}"
+                slackSend channel: '#pmm-notifications', color: '#0000FF', message: "[${JOB_NAME}]: PMM 3 build started, URL: ${BUILD_URL}"
             }
         }
         stage('Build client source') {
@@ -104,7 +104,6 @@ pipeline {
 
                         ${PATH_TO_SCRIPTS}/build-client-binary
                         aws s3 cp \
-                            --acl public-read \
                             results/tarball/pmm-client-*.tar.gz \
                             s3://pmm-build-cache/PR-BUILDS/pmm-client/pmm-client-${BRANCH_NAME}-${SHORTENED_COMMIT}.tar.gz
                     '''
@@ -131,7 +130,6 @@ pipeline {
                         ${PATH_TO_SCRIPTS}/build-client-binary
 
                         aws s3 cp \
-                            --acl public-read \
                             results/tarball/pmm-client-*-dynamic-ol8.tar.gz \
                             s3://pmm-build-cache/PR-BUILDS/pmm-client/pmm-client-dynamic-ol8-${BRANCH_NAME}-${SHORTENED_COMMIT}.tar.gz
                     '''
@@ -157,7 +155,6 @@ pipeline {
                         ${PATH_TO_SCRIPTS}/build-client-binary
 
                         aws s3 cp \
-                            --acl public-read \
                             results/tarball/pmm-client-*-dynamic-ol9.tar.gz \
                             s3://pmm-build-cache/PR-BUILDS/pmm-client/pmm-client-dynamic-ol9-${BRANCH_NAME}-${SHORTENED_COMMIT}.tar.gz
                     '''
@@ -186,19 +183,17 @@ pipeline {
                 archiveArtifacts 'results/docker/CLIENT_TAG'
             }
         }
-        stage('Build server packages') {
+        stage('Build server binaries') {
             steps {
-                withCredentials([[$class: 'AmazonWebServicesCredentialsBinding', accessKeyVariable: 'AWS_ACCESS_KEY_ID', credentialsId: 'AMI/OVF', secretKeyVariable: 'AWS_SECRET_ACCESS_KEY']]) {
+                withCredentials([aws(credentialsId: 'AMI/OVF')]) {
                     sh '''
-
                         set -o errexit
 
                         aws ecr-public get-login-password --region us-east-1 | docker login -u AWS --password-stdin public.ecr.aws/e7j3v3n0
 
-                        export RPM_EPOCH=1
-                        export PATH=${PATH}:$(pwd -P)/${PATH_TO_SCRIPTS}
+                        export PR_BUILD=1
 
-                        ${PATH_TO_SCRIPTS}/build-server-rpm-all
+                        ${PATH_TO_SCRIPTS}/build-server-binaries
                     '''
                 }
             }
@@ -229,20 +224,6 @@ pipeline {
         stage('Trigger workflows in GH') {
             steps {
                 script {
-                    withCredentials([string(credentialsId: 'LAUNCHABLE_TOKEN', variable: 'LAUNCHABLE_TOKEN')]) {
-                        unstash 'IMAGE'
-                        env.DOCKER_IMAGE_TAG = sh(returnStdout: true, script: "cat results/docker/TAG").trim()
-                        sh '''
-                            set -o errexit
-                            pip3 install --user --upgrade launchable~=1.0 || true
-                            launchable verify || true
-                            echo "$(git submodule status)" || true
-
-                            export DOCKER_IMAGE_ID=$(docker inspect ${DOCKER_IMAGE_TAG} -f "{{.Id}}") || true
-
-                            launchable record build --name "${DOCKER_IMAGE_ID}" --lineage "${CHANGE_BRANCH}" || true
-                        '''
-                    }
                     withCredentials([string(credentialsId: 'GITHUB_API_TOKEN', variable: 'GITHUB_API_TOKEN')]) {
                         unstash 'IMAGE'
                         unstash 'pmmQABranch'

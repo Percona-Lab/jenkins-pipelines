@@ -13,7 +13,7 @@
             - "master"
             wipe-workspace: false
       lightweight-checkout: true
-      script-path: pxb/v2/jenkins/pxb9x-single-platform-run.groovy
+      script-path: pxb/v2/jenkins/percona-xtrabackup-9.x-single-platform.groovy
     parameters:
     - string:
         name: GIT_REPO
@@ -31,7 +31,14 @@
         - ubuntu:noble
         - debian:bookworm
         - debian:trixie
+        - amazonlinux:2023
         description: OS version for compilation and testing
+    - choice:
+        name: ARCH
+        choices:
+        - x86_64
+        - aarch64
+        description: CPU architecture; selects the pxc-build image variant and the worker label.
     - choice:
         name: XTRABACKUP_TARGET
         choices:
@@ -41,16 +48,20 @@
         description: MySQL server flavour for QA run (both runs innodb9x then xtradb9x)
     - string:
         name: INNODB9X_VERSION
-        default: "9.6.0"
+        default: "9.7.2"
         description: Version of MySQL InnoDB which will be used for bootstrap.sh script
     - string:
         name: XTRADB9X_VERSION
-        default: "9.6.0-1"
+        default: "9.7.2-2"
         description: Version of Percona XtraDB which will be used for bootstrap.sh script
     - string:
         name: BOOTSTRAP_URL
         default: ""
         description: "Pass an URL for downloading bootstrap.sh, If empty will use from repository"
+    - string:
+        name: SERVER_TARBALL_URL
+        default: ""
+        description: "URL of a Percona Server tarball with one top directory, for example the binary.tar.gz of a percona-server pipeline-parallel-mtr build. The xtradb target uses it in place of the bootstrap.sh download, the innodb target keeps bootstrap.sh. DOCKER_OS must match the OS of that build"
     - choice:
         name: CMAKE_BUILD_TYPE
         choices:
@@ -85,6 +96,10 @@
         name: WITH_KMIP_TESTS
         default: false
         description: "Run kmip tests"
+    - bool:
+        name: WITH_KEYCLOAK_TESTS
+        default: false
+        description: "Run OIDC tests against a Keycloak container (xtradb targets only)"
     - choice:
         name: CLOUD
         choices:

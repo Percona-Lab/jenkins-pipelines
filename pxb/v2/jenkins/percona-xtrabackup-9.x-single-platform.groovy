@@ -1,11 +1,18 @@
-// Default to Hetzner
-String LABEL = 'docker-x64'
-String MICRO_LABEL = 'launcher-x64'
-
-if (params.CLOUD == 'AWS') {
-    LABEL = 'docker-32gb'
-    MICRO_LABEL = 'micro-amazon'
+// Worker labels: x86_64 is docker-x64 on Hetzner and docker-32gb on AWS.
+// aarch64 is docker-32gb-aarch64 on AWS for both CLOUD values. MICRO_LABEL (small orchestrator
+// worker) is always x86_64; it just drives the build, the actual docker build
+// + test happen on LABEL.
+if (!(params.ARCH in ['x86_64', 'aarch64'])) {
+    error("Unsupported ARCH '${params.ARCH}'; expected x86_64 or aarch64")
 }
+
+String LABEL
+if (params.ARCH == 'aarch64') {
+    LABEL = 'docker-32gb-aarch64'
+} else {
+    LABEL = (params.CLOUD == 'AWS') ? 'docker-32gb' : 'docker-x64'
+}
+String MICRO_LABEL = (params.CLOUD == 'AWS') ? 'micro-amazon' : 'launcher-x64'
 
 pipeline {
     parameters {
@@ -20,25 +27,33 @@ pipeline {
             name: 'BRANCH',
             trim: true)
         choice(
-            choices: 'oraclelinux:9\nubuntu:jammy\nubuntu:noble\ndebian:bookworm\ndebian:trixie',
+            choices: 'oraclelinux:9\nubuntu:jammy\nubuntu:noble\ndebian:bookworm\ndebian:trixie\namazonlinux:2023',
             description: 'OS version for compilation and testing',
             name: 'DOCKER_OS')
+        choice(
+            choices: 'x86_64\naarch64',
+            description: 'CPU architecture; selects the pxc-build image variant and the worker label.',
+            name: 'ARCH')
         choice(
             choices: 'both\ninnodb9x\nxtradb9x',
             description: 'MySQL server flavour for QA run (both runs innodb9x then xtradb9x)',
             name: 'XTRABACKUP_TARGET')
         string(
-            defaultValue: '9.6.0',
+            defaultValue: '9.7.2',
             description: 'Version of MySQL InnoDB which will be used for bootstrap.sh script',
             name: 'INNODB9X_VERSION')
         string(
-            defaultValue: '9.6.0-1',
+            defaultValue: '9.7.2-2',
             description: 'Version of Percona XtraDB which will be used for bootstrap.sh script',
             name: 'XTRADB9X_VERSION')
         string(
             defaultValue: '',
             description: 'Pass an URL for downloading bootstrap.sh, If empty will use from repository you specified',
             name: 'BOOTSTRAP_URL')
+        string(
+            defaultValue: '',
+            description: 'URL of a Percona Server tarball with one top directory, for example the binary.tar.gz of a percona-server pipeline-parallel-mtr build. The xtradb target uses it in place of the bootstrap.sh download, the innodb target keeps bootstrap.sh. DOCKER_OS must match the OS of that build',
+            name: 'SERVER_TARBALL_URL')
         choice(
             choices: 'RelWithDebInfo\nDebug',
             description: 'Type of build to produce',
@@ -71,6 +86,10 @@ pipeline {
             name: 'WITH_KMIP_TESTS',
             defaultValue: false,
             description: 'Run kmip tests')
+        booleanParam(
+            name: 'WITH_KEYCLOAK_TESTS',
+            defaultValue: false,
+            description: 'Run OIDC tests against a Keycloak container (xtradb targets only)')
         choice(
             choices: 'Hetzner\nAWS',
             description: 'Host provider for Jenkins workers',
@@ -95,10 +114,19 @@ pipeline {
                     }
                     sh 'echo Prepare: \$(date -u "+%s")'
                     echo 'Checking Percona XtraBackup branch version'
+                    withCredentials([string(credentialsId: 'JNKPercona', variable: 'JNKPercona_token')]) {
+                        sh '''#!/bin/bash
+                            GIT_REPO_LINK=${GIT_REPO%.git}
+                            # A private repository is read with the JNKPercona token
+                            if [[ "${GIT_REPO_LINK}" =~ (post-eol|private|eol-dev) ]]; then
+                                GIT_REPO_LINK=$(echo ${GIT_REPO_LINK} | sed -e "s|github|x-access-token:${JNKPercona_token}@github|")
+                            fi
+                            RAW_VERSION_LINK=$(echo ${GIT_REPO_LINK} | sed -e "s:github.com:raw.githubusercontent.com:g")
+                            curl -fsSL ${RAW_VERSION_LINK}/${BRANCH}/XB_VERSION --output ${WORKSPACE}/XB_VERSION-${BUILD_NUMBER}
+                        '''
+                    }
                     sh '''#!/bin/bash
                         MY_BRANCH_BASE_MAJOR=9
-                        RAW_VERSION_LINK=$(echo ${GIT_REPO%.git} | sed -e "s:github.com:raw.githubusercontent.com:g")
-                        curl ${RAW_VERSION_LINK}/${BRANCH}/XB_VERSION --output ${WORKSPACE}/XB_VERSION-${BUILD_NUMBER}
                         source ${WORKSPACE}/XB_VERSION-${BUILD_NUMBER}
                         if [[ ${XB_VERSION_MAJOR} -lt ${MY_BRANCH_BASE_MAJOR} ]]; then
                             echo "Are you trying to build wrong branch?"
@@ -108,8 +136,8 @@ pipeline {
                         fi
                         rm -f ${WORKSPACE}/XB_VERSION-${BUILD_NUMBER}
                     '''
-                    git branch: 'master', url: 'https://github.com/Percona-Lab/jenkins-pipelines'
-                    withCredentials([[$class: 'AmazonWebServicesCredentialsBinding', accessKeyVariable: 'AWS_ACCESS_KEY_ID', credentialsId: '24e68886-c552-4033-8503-ed85bbaa31f3', secretKeyVariable: 'AWS_SECRET_ACCESS_KEY']]) {
+                    checkout scm
+                    withCredentials([[$class: 'AmazonWebServicesCredentialsBinding', accessKeyVariable: 'AWS_ACCESS_KEY_ID', credentialsId: '24e68886-c552-4033-8503-ed85bbaa31f3', secretKeyVariable: 'AWS_SECRET_ACCESS_KEY'], string(credentialsId: 'JNKPercona', variable: 'JNKPercona_token')]) {
                         sh '''#!/bin/bash
                             sudo git reset --hard
                             sudo git clean -xdf
@@ -123,11 +151,11 @@ pipeline {
                                 if [ \$(docker ps -q | wc -l) -ne 0 ]; then
                                     docker ps -q | xargs docker stop --time 1 || :
                                 fi
-                                ./docker/run-build ${DOCKER_OS}
+                                ./docker/run-build ${DOCKER_OS} ${ARCH}
                             " 2>&1 | tee build.log
 
                             if [[ -f \$(ls sources/results/*.tar.gz | head -1) ]]; then
-                                until aws s3 cp --no-progress --acl public-read sources/results/*.tar.gz s3://pxb-build-cache/${BUILD_TAG}/pxb9x.tar.gz; do
+                                until aws s3 cp --no-progress sources/results/*.tar.gz s3://pxb-build-cache/${BUILD_TAG}/pxb9x.tar.gz; do
                                     sleep 5
                                 done
                             else
@@ -143,7 +171,7 @@ pipeline {
             agent { label LABEL }
             steps {
                 timeout(time: 480, unit: 'MINUTES') {
-                    git branch: 'master', url: 'https://github.com/Percona-Lab/jenkins-pipelines'
+                    checkout scm
                     withCredentials([[$class: 'AmazonWebServicesCredentialsBinding', accessKeyVariable: 'AWS_ACCESS_KEY_ID', credentialsId: '24e68886-c552-4033-8503-ed85bbaa31f3', secretKeyVariable: 'AWS_SECRET_ACCESS_KEY']]) {
                         sh '''#!/bin/bash
                             sudo git reset --hard
@@ -168,7 +196,7 @@ pipeline {
                                         docker rm --force azurite || :
                                     fi
                                     ulimit -a
-                                    ./docker/run-test ${DOCKER_OS}
+                                    ./docker/run-test ${DOCKER_OS} ${ARCH}
                                 "
                             }
 

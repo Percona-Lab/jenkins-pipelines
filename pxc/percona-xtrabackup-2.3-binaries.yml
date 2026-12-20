@@ -105,7 +105,7 @@
 
         PXB_BIN_TAR=$(ls ./target/percona-xtrabackup-* | awk -F'/' '{print $3}')
         if [ -n "${PXB_BIN_TAR}" ]; then
-            until aws s3 cp --no-progress --acl public-read ./target/$PXB_BIN_TAR s3://pxc-build-cache/${BUILD_TAG}/$PXB_BIN_TAR; do
+            until aws s3 cp --no-progress ./target/$PXB_BIN_TAR s3://pxc-build-cache/${BUILD_TAG}/$PXB_BIN_TAR; do
                 sleep 5
             done
         else

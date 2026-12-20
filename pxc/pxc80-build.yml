@@ -124,7 +124,7 @@
 
         PXC_TAR=$(ls ./target/Percona-XtraDB-Cluster-* | awk -F'/' '{print $3}')
         if [[ -n "${PXC_TAR}" ]]; then
-            until aws s3 cp --no-progress --acl public-read ./target/$PXC_TAR s3://pxc-build-cache/${BUILD_TAG}/$PXC_TAR; do
+            until aws s3 cp --no-progress ./target/$PXC_TAR s3://pxc-build-cache/${BUILD_TAG}/$PXC_TAR; do
                 sleep 5
             done
         else

@@ -9,7 +9,7 @@ pipeline {
     }
     parameters {
         string(
-            defaultValue: 'v3',
+            defaultValue: 'main',
             description: 'Tag/Branch for pmm-submodules repository',
             name: 'GIT_BRANCH')
         choice(
@@ -78,38 +78,15 @@ pipeline {
                 uploadTarball('binary')
             }
         }
-        stage('Build client source rpm') {
+        stage('Build server binaries') {
             steps {
-                sh "${PATH_TO_SCRIPTS}/build-client-srpm"
-                stash includes: 'results/srpm/pmm*-client-*.src.rpm', name: 'rpms'
-                uploadRPM()
-            }
-        }
-        stage('Build client binary rpm') {
-            steps {
-                sh '''
-                    set -o errexit
-
-                    ${PATH_TO_SCRIPTS}/build-client-rpm
-
-                    mkdir -p tmp/pmm-server/RPMS/
-                    cp results/rpm/pmm*-client-*.rpm tmp/pmm-server/RPMS/
-                '''
-                stash includes: 'tmp/pmm-server/RPMS/*.rpm', name: 'rpms'
-                uploadRPM()
-            }
-        }
-        stage('Build server packages') {
-            steps {
-                withCredentials([[$class: 'AmazonWebServicesCredentialsBinding', accessKeyVariable: 'AWS_ACCESS_KEY_ID', credentialsId: 'pmm-staging-slave', secretKeyVariable: 'AWS_SECRET_ACCESS_KEY']]) {
+                withCredentials([aws(credentialsId: 'pmm-staging-slave')]) {
                     sh '''
                         set -o errexit
 
-                        ${PATH_TO_SCRIPTS}/build-server-rpm-all
+                        ${PATH_TO_SCRIPTS}/build-server-binaries
                     '''
                 }
-                stash includes: 'tmp/pmm-server/RPMS/*/*/*.rpm', name: 'rpms'
-                uploadRPM()
             }
         }
         stage('Build server docker') {
@@ -149,7 +126,7 @@ pipeline {
             script {
                 slackSend botUser: true, channel: '#pmm-notifications', color: '#00FF00', message: "[${JOB_NAME}]: build finished - ${IMAGE}, URL: ${BUILD_URL}"
                 if (params.DESTINATION == "testing") {
-                    currentBuild.description = "RC Build v3 (arm64), Image:" + env.IMAGE
+                    currentBuild.description = "RC Build PMM 3 (arm64), Image:" + env.IMAGE
                     slackSend botUser: true, channel: '#pmm-qa', color: '#00FF00', message: "[${JOB_NAME}]: RC build finished - ${IMAGE}, URL: ${BUILD_URL}"
                 }
             }

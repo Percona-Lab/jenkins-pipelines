@@ -3,16 +3,23 @@ Map imageBuildContext(String imagePostfix) {
         'orchestrator': ['./orchestrator/Dockerfile', './orchestrator'],
         'backup8.0'   : ['./percona-xtrabackup-8.0/Dockerfile', './percona-xtrabackup-8.0'],
         'backup8.4'   : ['./percona-xtrabackup-8.x/Dockerfile', './percona-xtrabackup-8.x'],
-        'backup9.7'   : ['./percona-xtrabackup-9.x/Dockerfile', './percona-xtrabackup-9.x'],
         'router8.0'   : ['./mysql-router/Dockerfile', './mysql-router'],
         'router8.4'   : ['./mysql-router/Dockerfile.84', './mysql-router'],
-        'router9.7'   : ['./mysql-router/Dockerfile.97', './mysql-router'],
         'psmysql8.0'  : ['./percona-server-8.0/Dockerfile', './percona-server-8.0'],
         'psmysql8.4'  : ['./percona-server-8.4/Dockerfile', './percona-server-8.4'],
-        'psmysql9.7'  : ['./percona-server-9.x/Dockerfile', './percona-server-9.x'],
         'toolkit'     : ['./percona-toolkit/Dockerfile', './percona-toolkit'],
         'haproxy'     : ['./haproxy/Dockerfile', './haproxy'],
     ][imagePostfix]
+}
+
+List selectedImages() {
+    def images = ['orchestrator', 'backup8.0', 'backup8.4', 'router8.0', 'router8.4', 'psmysql8.0', 'psmysql8.4', 'toolkit', 'haproxy']
+    // params are null on the first run after a new parameter is added, so treat null as enabled
+    return images.findAll { params[imageBuildParam(it)] != false }
+}
+
+String imageBuildParam(String imagePostfix) {
+    return 'BUILD_' + imagePostfix.toUpperCase().replace('.', '_')
 }
 
 void build(String IMAGE_POSTFIX){
@@ -72,6 +79,42 @@ pipeline {
             defaultValue: 'https://github.com/percona/percona-docker',
             description: 'percona/percona-docker repository',
             name: 'GIT_PD_REPO')
+        booleanParam(
+            defaultValue: true,
+            description: 'Build and push perconalab/percona-server-mysql-operator:<GIT_PD_BRANCH>-orchestrator',
+            name: 'BUILD_ORCHESTRATOR')
+        booleanParam(
+            defaultValue: true,
+            description: 'Build and push perconalab/percona-server-mysql-operator:<GIT_PD_BRANCH>-backup8.0',
+            name: 'BUILD_BACKUP8_0')
+        booleanParam(
+            defaultValue: true,
+            description: 'Build and push perconalab/percona-server-mysql-operator:<GIT_PD_BRANCH>-backup8.4',
+            name: 'BUILD_BACKUP8_4')
+        booleanParam(
+            defaultValue: true,
+            description: 'Build and push perconalab/percona-server-mysql-operator:<GIT_PD_BRANCH>-router8.0',
+            name: 'BUILD_ROUTER8_0')
+        booleanParam(
+            defaultValue: true,
+            description: 'Build and push perconalab/percona-server-mysql-operator:<GIT_PD_BRANCH>-router8.4',
+            name: 'BUILD_ROUTER8_4')
+        booleanParam(
+            defaultValue: true,
+            description: 'Build and push perconalab/percona-server-mysql-operator:<GIT_PD_BRANCH>-psmysql8.0',
+            name: 'BUILD_PSMYSQL8_0')
+        booleanParam(
+            defaultValue: true,
+            description: 'Build and push perconalab/percona-server-mysql-operator:<GIT_PD_BRANCH>-psmysql8.4',
+            name: 'BUILD_PSMYSQL8_4')
+        booleanParam(
+            defaultValue: true,
+            description: 'Build and push perconalab/percona-server-mysql-operator:<GIT_PD_BRANCH>-toolkit',
+            name: 'BUILD_TOOLKIT')
+        booleanParam(
+            defaultValue: true,
+            description: 'Build and push perconalab/percona-server-mysql-operator:<GIT_PD_BRANCH>-haproxy',
+            name: 'BUILD_HAPROXY')
     }
     agent {
          label 'docker-x64-min'
@@ -113,71 +156,43 @@ pipeline {
                    export GIT_BRANCH=$GIT_PD_BRANCH
                    ./cloud/local/checkout
                 """
-                retry(3) {
-                    build('orchestrator')
-                }
-                retry(3) {
-                    build('backup8.0')
-                }
-                retry(3) {
-                    build('backup8.4')
-                }
-                retry(3) {
-                    build('backup9.7')
-                }
-                retry(3) {
-                    build('router8.0')
-                }
-                retry(3) {
-                    build('router8.4')
-                }
-                retry(3) {
-                    build('router9.7')
-                }
-                retry(3) {
-                    build('psmysql8.0')
-                }
-                retry(3) {
-                    build('psmysql8.4')
-                }
-                retry(3) {
-                    build('psmysql9.7')
-                }
-                retry(3) {
-                    build('toolkit')
-                }
-                retry(3) {
-                    build('haproxy')
+                script {
+                    def images = selectedImages()
+                    if (images.isEmpty()) {
+                        error('No images selected to build')
+                    }
+                    images.each { image ->
+                        retry(3) {
+                            build(image)
+                        }
+                    }
                 }
             }
         }
         stage('Push Images to Docker registry') {
             steps {
-                pushImageToDocker('orchestrator')
-                pushImageToDocker('backup8.0')
-                pushImageToDocker('backup8.4')
-                pushImageToDocker('backup9.7')
-                pushImageToDocker('router8.0')
-                pushImageToDocker('router8.4')
-                pushImageToDocker('router9.7')
-                pushImageToDocker('psmysql8.0')
-                pushImageToDocker('psmysql8.4')
-                pushImageToDocker('psmysql9.7')
-                pushImageToDocker('toolkit')
-                pushImageToDocker('haproxy')
+                script {
+                    selectedImages().each { image ->
+                        pushImageToDocker(image)
+                    }
+                }
             }
         }
     }
     post {
         always {
             script {
-                def summary = generateImageSummary('list-of-images.txt')
+                if (fileExists('list-of-images.txt')) {
+                    def summary = generateImageSummary('list-of-images.txt')
 
-                addSummary(icon: 'symbol-aperture-outline plugin-ionicons-api',
-                    text: "<pre>${summary}</pre>"
-                )
-                // Also save as a file if needed
-                 writeFile(file: 'image-summary.html', text: summary)
+                    addSummary(icon: 'symbol-aperture-outline plugin-ionicons-api',
+                        text: "<pre>${summary}</pre>"
+                    )
+                    // Also save as a file if needed
+                    writeFile(file: 'image-summary.html', text: summary)
+                } else {
+                    echo 'No list-of-images.txt file found - skipping summary generation'
+                }
             }
             sh '''
                 sudo docker rmi -f \$(sudo docker images -q) || true

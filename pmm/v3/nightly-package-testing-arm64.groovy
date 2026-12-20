@@ -3,7 +3,7 @@ library changelog: false, identifier: 'lib@master', retriever: modernSCM([
     remote: 'https://github.com/Percona-Lab/jenkins-pipelines.git'
 ]) _
 
-def devVersion = httpRequest("https://raw.githubusercontent.com/Percona-Lab/pmm-submodules/v3/VERSION").content.trim()
+def devVersion = httpRequest("https://raw.githubusercontent.com/Percona-Lab/pmm-submodules/main/VERSION").content.trim()
 
 properties([
     buildDiscarder(logRotator(numToKeepStr: '30')),
@@ -15,7 +15,7 @@ properties([
         string(defaultValue: 'pmm3-client_integration', description: 'Name of the playbook, e.g. pmm3-client_integration', name: 'TESTS', trim: true),
         choice(choices: ['experimental', 'testing', 'release'], description: 'Enable repo for client nodes', name: 'INSTALL_REPO'),
         string(defaultValue: '', description: 'PMM Client tarball link or FB-code', name: 'TARBALL'),
-        string(defaultValue: 'pmm3admin!', description: 'Password for the pmm server admin user', name: 'ADMIN_PASSWORD'),
+        string(defaultValue: 'PMM3testuser!', description: 'Password for the pmm server admin user', name: 'ADMIN_PASSWORD'),
         string(defaultValue: '--help', description: 'Flag for pmm framework', name: 'CLIENTS'),
         choice(choices: ['auto', 'push', 'pull'], description: 'Metrics mode for the client', name: 'METRICS_MODE'),
         booleanParam(defaultValue: false, description: 'Use on-demand instances instead of spot', name: 'USE_ONDEMAND'),

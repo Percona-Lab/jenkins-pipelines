@@ -1,3 +1,7 @@
+if (params.ARCH != 'x86_64') {
+    error("Unsupported ARCH '${params.ARCH}'; PXB 2.4 requires x86_64")
+}
+
 pipeline_timeout = 10
 
 pipeline {
@@ -16,6 +20,10 @@ pipeline {
             choices: 'centos:7\ncentos:8\nubuntu:xenial\nubuntu:bionic\nubuntu:focal\ndebian:stretch\ndebian:buster\ndebian:bullseye\nasan',
             description: 'OS version for compilation',
             name: 'DOCKER_OS')
+        choice(
+            choices: 'x86_64',
+            description: 'CPU architecture. PXB 2.4 is EOL and builds x86_64 only (no aarch64 base images for centos:7/EOL distros).',
+            name: 'ARCH')
         choice(
             choices: 'RelWithDebInfo\nDebug',
             description: 'Type of build to produce',
@@ -69,7 +77,7 @@ pipeline {
                         fi
                         rm -f ${WORKSPACE}/XB_VERSION-${BUILD_NUMBER}
                     '''
-                    git branch: 'master', url: 'https://github.com/Percona-Lab/jenkins-pipelines'
+                    checkout scm
                     withCredentials([[$class: 'AmazonWebServicesCredentialsBinding', accessKeyVariable: 'AWS_ACCESS_KEY_ID', credentialsId: '24e68886-c552-4033-8503-ed85bbaa31f3', secretKeyVariable: 'AWS_SECRET_ACCESS_KEY']]) {
                         sh '''
                             # sudo is needed for better node recovery after compilation failure
@@ -86,7 +94,7 @@ pipeline {
                                 if [ \$(docker ps -q | wc -l) -ne 0 ]; then
                                     docker ps -q | xargs docker stop --time 1 || :
                                 fi
-                                ./docker/run-build ${DOCKER_OS}
+                                ./docker/run-build ${DOCKER_OS} ${ARCH}
                             " 2>&1 | tee build.log
 
                             echo Archive build: \$(date -u "+%s")
@@ -97,13 +105,13 @@ pipeline {
                             gzip build.log
 
                             if [[ -f build.log.gz ]]; then
-                                until aws s3 cp --no-progress --acl public-read build.log.gz s3://pxb-build-cache/${BUILD_TAG}/build.log.gz; do
+                                until aws s3 cp --no-progress build.log.gz s3://pxb-build-cache/${BUILD_TAG}/build.log.gz; do
                                     sleep 5
                                 done
                             fi
 
                             if [[ -f \$(ls sources/results/*.tar.gz | head -1) ]]; then
-                                until aws s3 cp --no-progress --acl public-read sources/results/*.tar.gz s3://pxb-build-cache/${BUILD_TAG}/; do
+                                until aws s3 cp --no-progress sources/results/*.tar.gz s3://pxb-build-cache/${BUILD_TAG}/; do
                                     sleep 5
                                 done
                             else
@@ -127,10 +135,12 @@ pipeline {
                             sh '''
                                 aws s3 cp --no-progress s3://pxb-build-cache/${BUILD_TAG}/build.log.gz ./build.log.gz
                                 gunzip < build.log.gz > build.log
-                                echo "
-                                    binary    - https://s3.us-east-2.amazonaws.com/pxb-build-cache/${BUILD_TAG}/binary.tar.gz
-                                    build log - https://s3.us-east-2.amazonaws.com/pxb-build-cache/${BUILD_TAG}/build.log.gz
-                                " > public_url
+                                set +x
+                                : > public_url
+                                for KEY in $(aws s3 ls s3://pxb-build-cache/${BUILD_TAG}/ | awk '{print $4}'); do
+                                    URL=$(aws s3 presign --region us-west-2 --expires-in 604800 s3://pxb-build-cache/${BUILD_TAG}/${KEY} 2>/dev/null) || URL="aws s3 cp s3://pxb-build-cache/${BUILD_TAG}/${KEY} ."
+                                    echo "${KEY} - ${URL}" >> public_url
+                                done
                             '''
                         }
                         recordIssues enabledForFailure: true, tools: [gcc(pattern: 'build.log')]

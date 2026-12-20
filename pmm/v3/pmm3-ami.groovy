@@ -66,10 +66,14 @@ pipeline {
     post {
         always {
             script {
-                if (params.RELEASE_CANDIDATE != 'yes') {
+                if (params.RELEASE_CANDIDATE == 'yes') {
+                    echo 'Not starting pmm3-nightly-orchestrator: pmm3-release-candidate starts its own.'
+                } else if (currentBuild.getBuildCauses('hudson.triggers.TimerTrigger$TimerTriggerCause')) {
                     build job: 'pmm3-nightly-orchestrator', wait: false, parameters: [
                         string(name: 'AMI_ID', value: env.AMI_ID ?: ''),
                     ]
+                } else {
+                    echo "Not starting pmm3-nightly-orchestrator: this build was not started by its schedule (${currentBuild.getBuildCauses().collect { it.shortDescription }.join('; ')})."
                 }
             }
         }

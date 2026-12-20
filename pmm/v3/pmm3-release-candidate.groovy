@@ -3,6 +3,11 @@ library changelog: false, identifier: 'lib@master', retriever: modernSCM([
     remote: 'https://github.com/Percona-Lab/jenkins-pipelines.git'
 ]) _
 
+library changelog: false, identifier: 'v3lib@master', retriever: modernSCM(
+  scm: [$class: 'GitSCMSource', remote: 'https://github.com/Percona-Lab/jenkins-pipelines.git'],
+  libraryPath: 'pmm/v3/'
+)
+
 def pmm_submodules() {
     return [
         "pmm",
@@ -119,7 +124,7 @@ void deleteBranch(String SUBMODULE, String BRANCH) {
     }
 }
 
-String DEFAULT_BRANCH = 'v3'
+String DEFAULT_BRANCH = 'main'
 
 pipeline {
     agent {
@@ -143,6 +148,7 @@ pipeline {
         )
     }
     options {
+        buildDiscarder(logRotator(numToKeepStr: '30'))
         skipStagesAfterUnstable()
     }
     stages {
@@ -152,8 +158,7 @@ pipeline {
             }
             steps {
                 script {
-                    // percona/pmm no longer has a v3 branch
-                    env.TARGET_BRANCH = (params.SUBMODULES_GIT_BRANCH == DEFAULT_BRANCH) ? 'main' : params.SUBMODULES_GIT_BRANCH
+                    env.TARGET_BRANCH = params.SUBMODULES_GIT_BRANCH
 
                     git branch: env.TARGET_BRANCH, credentialsId: 'GitHub SSH Key', poll: false, url: 'git@github.com:percona/pmm'
 
@@ -233,6 +238,43 @@ pipeline {
                         script: 'git ls-remote --heads https://github.com/Percona-Lab/pmm-submodules pmm-\${VERSION} | wc -l',
                         returnStdout: true
                     ).trim()
+                }
+            }
+        }
+        stage('Prepare release notes') {
+            when {
+                expression { env.EXIST.toInteger() == 0 && env.REMOVE_RELEASE_BRANCH == 'no' && params.SUBMODULES_GIT_BRANCH == DEFAULT_BRANCH }
+            }
+            steps {
+                // Turns release-notes/next.md into ${VERSION}.md on main, so the release branch is cut with it.
+                dir('release-notes') {
+                    git branch: 'main', credentialsId: 'GitHub SSH Key', poll: false, url: 'git@github.com:percona/pmm'
+                    withCredentials([sshUserPrivateKey(credentialsId: 'GitHub SSH Key', keyFileVariable: 'SSHKEY', passphraseVariable: '', usernameVariable: '')]) {
+                        sh '''
+                            set -ex
+                            export GIT_SSH_COMMAND="/usr/bin/ssh -i ${SSHKEY} -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null"
+                            git config user.email "noreply@percona.com"
+                            git config user.name "PMM Jenkins"
+                            notes=documentation/docs/release-notes
+                            # A rerun after a dry run finds the page already there.
+                            if [ ! -f "${notes}/${VERSION}.md" ]; then
+                                sed "s/{{VERSION}}/${VERSION}/g" "${notes}/next.md" > "${notes}/${VERSION}.md"
+                                cp documentation/resources/release-notes-template.md "${notes}/next.md"
+                                sed -i "/^# Release notes$/a - [Percona Monitoring and Management ${VERSION}](${VERSION}.md)" "${notes}/index.md"
+                                awk -v v="${VERSION}" '{ print } index($0, "- Release notes index: release-notes/index.md") { print sprintf("      - %cPMM %s%c: release-notes/%s.md", 34, v, 34, v) }' \
+                                    documentation/mkdocs-base.yml > mkdocs-base.yml.new
+                                mv mkdocs-base.yml.new documentation/mkdocs-base.yml
+                                git add documentation
+                                git commit -m "chore(rc): PMM ${VERSION} release notes"
+                                git push origin main
+                            elif ! cmp -s "${notes}/next.md" documentation/resources/release-notes-template.md; then
+                                # The cut takes all of main, so entries merged since the first cut ship in this one.
+                                echo "${VERSION}.md exists but next.md has entries: this cut ships them, move them to ${VERSION}.md"
+                                exit 1
+                            fi
+                        '''
+                    }
+                    deleteDir()
                 }
             }
         }
@@ -376,9 +418,15 @@ Tarball AMD64 (GSSAPI) OL8: ${env.TARBALL_AMD64_DYNAMIC_OL8_URL}
 Tarball AMD64 (GSSAPI) OL9: ${env.TARBALL_AMD64_DYNAMIC_OL9_URL}
 CVE Scan Reports: ${env.SCAN_REPORT_URL}
                       """
+            script {
+                // Only an RC of the real release line gets the RC message with the sign-off list.
+                if (params.SUBMODULES_GIT_BRANCH == DEFAULT_BRANCH) {
+                    fireReleaseRoutine('rc-built', env.VERSION)
+                }
+            }
         }
         failure {
-            slackSend botUser: true, channel: env.NOTIFICATION_CHANNEL, color: '#FF0000', message: "[${JOB_NAME}]: PMM ${VERSION} RC build failed :fire: \nBuild URL: ${BUILD_URL}"
+            slackSend botUser: true, channel: env.NOTIFICATION_CHANNEL, color: '#FF0000', message: "[${JOB_NAME}]: PMM ${env.VERSION ?: 'unknown'} RC build failed :fire: \nBuild URL: ${BUILD_URL}"
         }
     }
 }
