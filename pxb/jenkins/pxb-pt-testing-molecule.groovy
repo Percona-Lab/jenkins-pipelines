@@ -7,8 +7,9 @@
 
 def pxb80PackageTesting() {
     return [
-        'debian-11',
-        'debian-11-arm',
+        // PS 8.0 EOL repo has no packages for debian-11 and al-2023 (not in the PS 8.0 package testing list either)
+        //'debian-11',
+        //'debian-11-arm',
         'debian-12',
         'debian-12-arm',
         'oracle-8',
@@ -25,8 +26,8 @@ def pxb80PackageTesting() {
         'ubuntu-jammy-arm',
         'ubuntu-noble',
         'ubuntu-noble-arm',
-        'al-2023',
-        'al-2023-arm'
+        //'al-2023',
+        //'al-2023-arm'
     ]
 }
 
