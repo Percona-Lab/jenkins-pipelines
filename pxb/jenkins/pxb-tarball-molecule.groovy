@@ -12,6 +12,20 @@ def PXBskipOSNONPRO() {
 }
 
 
+// PXB 8.0 is not supported on these OS
+def PXB80skipOS() {
+  return ['ubuntu-resolute', 'debian-13', 'rhel-10', 'al-2023']
+}
+
+// OS to skip for this run: the REPO_TYPE list, plus PXB80skipOS() for PXB 8.0
+def PXBskipOS() {
+  def skip = (params.REPO_TYPE == 'PRO') ? PXBskipOSPRO() : PXBskipOSNONPRO()
+  if (env.PXB_RELEASE == '80') {
+    skip = skip + PXB80skipOS()
+  }
+  return skip
+}
+
 def noSkip() {
   return []
 }
@@ -232,7 +246,7 @@ pipeline {
               // (runSbomChecks): <scenario> for the regular tarball and
               // <scenario>-minimal for the minimal one (package-testing
               // molecule/pxb-binary-tarball/tasks/main.yml).
-              def sbomSkip = (params.REPO_TYPE == 'PRO') ? PXBskipOSPRO() : PXBskipOSNONPRO()
+              def sbomSkip = PXBskipOS()
               def sbomPlatforms = []
               for (os in pxbTarball()) {
                   if (!sbomSkip.contains(os)) {
@@ -243,14 +257,7 @@ pipeline {
               env.SBOM_EXPECTED_PLATFORMS = sbomPlatforms.join(',')
 
               withCredentials([usernamePassword(credentialsId: 'PS_PRIVATE_REPO_ACCESS', passwordVariable: 'PASSWORD', usernameVariable: 'USERNAME')]) {
-                if (params.REPO_TYPE == 'PRO') {
-                  moleculeParallelTestSkip(pxbTarball(), env.MOLECULE_DIR, PXBskipOSPRO())
-                } else if (params.REPO_TYPE != 'PRO') {
-                  moleculeParallelTestSkip(pxbTarball(), env.MOLECULE_DIR, PXBskipOSNONPRO())
-                }
-                else {
-                  error "Release type not recognized"
-                }
+                moleculeParallelTestSkip(pxbTarball(), env.MOLECULE_DIR, sbomSkip)
               }
           }
       }
