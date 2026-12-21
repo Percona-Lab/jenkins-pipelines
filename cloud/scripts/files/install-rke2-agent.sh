@@ -44,6 +44,7 @@ if sudo systemctl is-active --quiet rke2-agent; then
   exit 0
 fi
 
+(sudo grep -lE 'CIQ|SIG/Cloud' /etc/yum.repos.d/*.repo 2>/dev/null || true) | xargs -r sudo sed -i 's/^enabled=1/enabled=0/'
 sudo dnf --disablerepo='rancher-rke2*' install -y curl tar wget iptables iscsi-initiator-utils
 sudo systemctl enable --now iscsid || true
 
@@ -54,7 +55,7 @@ fi
 sudo mkdir -p /etc/rancher/rke2
 printf '%s\n' "$RKE2_CONFIG" | sudo tee /etc/rancher/rke2/config.yaml >/dev/null
 
-curl -sfL https://get.rke2.io -o /tmp/install-rke2.sh
+curl -sfL --connect-timeout 30 --max-time 120 https://get.rke2.io -o /tmp/install-rke2.sh
 
 if [[ -n "$INSTALL_ENV" ]]; then
   sudo env $INSTALL_ENV sh /tmp/install-rke2.sh

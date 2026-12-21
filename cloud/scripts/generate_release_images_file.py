@@ -572,12 +572,28 @@ def fetch_url(url, timeout=30, attempts=3):
     raise last_error
 
 
+RANCHER_CHARTS_INDEX_URL = "https://releases.rancher.com/server-charts/stable/index.yaml"
+CHART_VERSION_RE = re.compile(r"^\s+version:\s*(\d+\.\d+\.\d+)\s*$", re.MULTILINE)
+
+
+def fetch_rancher_chart_versions():
+    resp = fetch_url(RANCHER_CHARTS_INDEX_URL)
+    return {
+        tuple(map(int, version.split(".")))
+        for version in CHART_VERSION_RE.findall(resp.text)
+    }
+
+
 def fetch_rancher_matrix_html(base_url):
     landing_resp = fetch_url(base_url)
     links = rancher_matrix_links(base_url, landing_resp.text)
     if not links:
         return landing_resp.text
-    _, matrix_url = max(links)
+    chart_versions = fetch_rancher_chart_versions()
+    matching = [link for link in links if link[0] in chart_versions]
+    if not matching:
+        raise ValueError("No Rancher version found in both support matrix and Helm chart index")
+    _, matrix_url = max(matching)
     return fetch_url(matrix_url).text
 
 

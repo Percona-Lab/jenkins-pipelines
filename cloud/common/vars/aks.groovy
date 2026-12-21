@@ -15,6 +15,7 @@ String getMachineType(String arch) {
 
 void createCluster(Map clusterCfg, Map libraries) {
     def clusterFullName = "${clusterCfg.clusterName}-${clusterCfg.clusterSuffix}"
+    def nodeCount = clusterCfg.nodeCount ?: 3
 
     libraries.credentials.withAzureCredentials {
         libraries.helpers.retryCommand(
@@ -25,7 +26,7 @@ void createCluster(Map clusterCfg, Map libraries) {
                         --subscription eng-cloud-dev \\
                         --load-balancer-sku standard \\
                         --enable-managed-identity \\
-                        --node-count 3 \\
+                        --node-count ${nodeCount} \\
                         --node-vm-size Standard_B4ms \\
                         --node-osdisk-size 30 \\
                         --generate-ssh-keys \\
