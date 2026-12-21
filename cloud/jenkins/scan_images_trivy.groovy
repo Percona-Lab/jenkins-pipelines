@@ -25,43 +25,10 @@ List<String> parseImages(String rawInput) {
             images << image
         }
     }
-    return images
+    return images.unique()
 }
 
-void scanImage(String image) {
-    withCredentials([usernamePassword(credentialsId: 'hub.docker.com', passwordVariable: 'PASS', usernameVariable: 'USER')]) {
-        withEnv(["IMAGE=${image}"]) {
-            sh '''
-                IMAGE_ID=$(echo "$IMAGE" | sed 's#[/:]#-#g')
-                export IMAGE_ID
-                export TrivyLog="$WORKSPACE/trivy-${IMAGE_ID}.xml"
-                export ClairBomLog="$WORKSPACE/claircore-bom-${IMAGE_ID}.txt"
-
-                sg docker -c '
-                    set -e
-                    CID=""
-                    cleanup() {
-                        if [ -n "$CID" ]; then
-                            docker rm -f "$CID" >/dev/null 2>&1 || true
-                        fi
-                        docker logout >/dev/null 2>&1 || true
-                    }
-                    trap cleanup EXIT
-
-                    echo "$PASS" | docker login -u "$USER" --password-stdin
-                    /usr/local/bin/trivy -q --cache-dir "/mnt/jenkins/trivy-${JOB_NAME}/" image --format template --template @/usr/local/bin/contrib/junit.tpl -o "$TrivyLog" --timeout 10m0s --ignore-unfixed --exit-code 0 --severity HIGH,CRITICAL "$IMAGE"
-                    docker pull -q "$IMAGE"
-                    CID=$(docker create "$IMAGE" /)
-                    docker export "$CID" | "$WORKSPACE/check-claircore-bom" -tar -image "$IMAGE" -out "$ClairBomLog" || true
-                '
-
-                perl -pi -e 's/<testcase classname="/<testcase classname="'"$IMAGE_ID"' :: /g; s/<testcase name="/<testcase name="'"$IMAGE_ID"' :: /g' "$TrivyLog"
-            '''
-        }
-    }
-}
-
-void generateImageSummary(filePath) {
+String generateImageSummary(String filePath) {
     def images = readFile(filePath).trim().split("\n")
 
     def report = "<h2>Image Summary Report</h2>\n"
@@ -77,8 +44,7 @@ void generateImageSummary(filePath) {
 }
 
 String getTrivyCveSummary(String reportGlob) {
-    int highCount = 0
-    int criticalCount = 0
+    int cleanCount = 0
     def rows = []
 
     findFiles(glob: reportGlob).each { file ->
@@ -87,13 +53,19 @@ String getTrivyCveSummary(String reportGlob) {
         int imageCriticalCount = report.split('\\[CRITICAL\\]', -1).size() - 1
         String imageName = file.name.replaceFirst('^trivy-', '').replaceFirst('\\.xml$', '')
 
-        highCount += imageHighCount
-        criticalCount += imageCriticalCount
-        rows << [name: imageName, critical: imageCriticalCount, high: imageHighCount]
+        if (imageCriticalCount > 0 || imageHighCount > 0) {
+            rows << [name: imageName, critical: imageCriticalCount, high: imageHighCount]
+        } else {
+            cleanCount++
+        }
     }
 
-    if (highCount == 0 && criticalCount == 0) {
+    if (rows.isEmpty()) {
         return ''
+    }
+
+    rows.sort { a, b ->
+        (b.critical <=> a.critical) ?: (b.high <=> a.high) ?: (a.name <=> b.name)
     }
 
     int nameWidth = 'IMAGE'.length()
@@ -108,7 +80,8 @@ String getTrivyCveSummary(String reportGlob) {
         table += "${r.name.padRight(nameWidth)}  ${r.critical.toString().padLeft(8)}  ${r.high.toString().padLeft(4)}\n"
     }
 
-    return "\n*CVEs found:*\n```\n${table}```\n"
+    String cleanNote = cleanCount > 0 ? "_(${cleanCount} other image(s) had 0 HIGH/CRITICAL CVEs)_\n" : ''
+    return "\n*CVEs found:*\n```\n${table}```\n${cleanNote}"
 }
 
 String getClaircoreBomSummary(String reportGlob) {
@@ -125,6 +98,22 @@ String getClaircoreBomSummary(String reportGlob) {
     }
 
     return "\n*ClairCore SBOM check failures (Red Hat certification blocker):*\n```\n${reports.join('\n')}\n```\n"
+}
+
+String getScanFailuresSummary(String reportGlob) {
+    def failed = []
+    findFiles(glob: reportGlob).each { file ->
+        def content = readFile(file.path).trim()
+        if (content) {
+            failed << content
+        }
+    }
+
+    if (failed.isEmpty()) {
+        return ''
+    }
+
+    return "\n*Failed to scan:*\n```\n${failed.join('\n')}\n```\n"
 }
 
 pipeline {
@@ -146,8 +135,11 @@ IMAGE_MYSQL84=percona/percona-server:8.4.10-10.1''',
     }
     environment {
         TRIVY_VERSION = '0.69.3'
+        SCAN_CONCURRENCY = '4'
     }
     options {
+        buildDiscarder(logRotator(numToKeepStr: '20'))
+        timeout(time: 60, unit: 'MINUTES')
         skipDefaultCheckout()
         disableConcurrentBuilds()
     }
@@ -157,19 +149,26 @@ IMAGE_MYSQL84=percona/percona-server:8.4.10-10.1''',
             steps {
                 checkout scm
                 sh """
+                    set -eu
                     TRIVY_CHECKSUM="1816b632dfe529869c740c0913e36bd1629cb7688bd5634f4a858c1d57c88b75"
-                    wget https://github.com/aquasecurity/trivy/releases/download/v\${TRIVY_VERSION}/trivy_\${TRIVY_VERSION}_Linux-64bit.tar.gz
-                    echo "\${TRIVY_CHECKSUM}  trivy_\${TRIVY_VERSION}_Linux-64bit.tar.gz" | sha256sum -c -
-                    sudo tar zxvf trivy_\${TRIVY_VERSION}_Linux-64bit.tar.gz -C /usr/local/bin/
-                    rm -f trivy_\${TRIVY_VERSION}_Linux-64bit.tar.gz
-                    test -f /usr/local/bin/contrib/junit.tpl
+                    if ! [ -x /usr/local/bin/trivy ] || ! /usr/local/bin/trivy --version 2>/dev/null | grep -q "Version: \${TRIVY_VERSION}\$" || ! [ -f /usr/local/bin/contrib/junit.tpl ]; then
+                        wget --tries=3 -q "https://github.com/aquasecurity/trivy/releases/download/v\${TRIVY_VERSION}/trivy_\${TRIVY_VERSION}_Linux-64bit.tar.gz"
+                        echo "\${TRIVY_CHECKSUM}  trivy_\${TRIVY_VERSION}_Linux-64bit.tar.gz" | sha256sum -c -
+                        sudo tar zxf "trivy_\${TRIVY_VERSION}_Linux-64bit.tar.gz" -C /usr/local/bin/
+                        rm -f "trivy_\${TRIVY_VERSION}_Linux-64bit.tar.gz"
+                        test -f /usr/local/bin/contrib/junit.tpl
+                    fi
 
-                    if ! command -v uv >/dev/null 2>&1; then
-                        curl -LsSf https://astral.sh/uv/install.sh | sh
+                    if [ -z "${params.IMAGES.trim() ? 'provided' : ''}" ] && ! command -v uv >/dev/null 2>&1; then
+                        curl -LsSf --retry 3 https://astral.sh/uv/install.sh | sh
                     fi
                 """
                 withCredentials([usernamePassword(credentialsId: 'hub.docker.com', passwordVariable: 'PASS', usernameVariable: 'USER')]) {
                     sh '''
+                        set -eu
+                        TRIVY_CACHE_DIR="/mnt/jenkins/trivy-${JOB_NAME}/"
+                        /usr/local/bin/trivy -q --cache-dir "$TRIVY_CACHE_DIR" image --download-db-only
+                        /usr/local/bin/trivy -q --cache-dir "$TRIVY_CACHE_DIR" image --download-java-db-only
                         sg docker -c '
                             set -e
                             trap "docker logout >/dev/null 2>&1 || true" EXIT
@@ -185,12 +184,13 @@ IMAGE_MYSQL84=percona/percona-server:8.4.10-10.1''',
             steps {
                 script {
                     def images = parseImages(params.IMAGES)
-                    if (images.isEmpty()) {
+                    def isCustom = !images.isEmpty()
+                    if (!isCustom) {
                         sh """
                             export PATH="\$HOME/.local/bin:\$PATH"
                             OPERATOR_REPO='percona/${params.OPERATOR}'
                             OPERATOR_KEY='${operatorMap[params.OPERATOR]}'
-                            OPERATOR_VERSION=\$(uv run --with requests --with packaging python3 - "\$OPERATOR_REPO" <<'PY'
+                            OPERATOR_VERSION=\$(uv run -q --with requests --with packaging python3 - "\$OPERATOR_REPO" <<'PY'
 import importlib.util
 import sys
 
@@ -204,7 +204,7 @@ if not version:
 print(version)
 PY
                             )
-                            uv run --with requests --with packaging cloud/scripts/generate_release_images_file.py "\$OPERATOR_KEY" "\$OPERATOR_VERSION"
+                            uv run -q --with requests --with packaging cloud/scripts/generate_release_images_file.py "\$OPERATOR_KEY" "\$OPERATOR_VERSION"
                         """
                         archiveArtifacts artifacts: 'release_versions.txt', allowEmptyArchive: false, fingerprint: true
                         images = parseImages(readFile('release_versions.txt'))
@@ -212,10 +212,81 @@ PY
                     if (images.isEmpty()) {
                         error('No images found in IMAGES or generated release_versions.txt')
                     }
+
+                    env.SCAN_TARGET = isCustom ? 'custom' : operatorMap[params.OPERATOR]
+                    env.IMAGE_COUNT = images.size().toString()
+                    currentBuild.displayName = "#${env.BUILD_NUMBER} ${env.SCAN_TARGET} (${images.size()} images)"
+
                     writeFile(file: 'list-of-images.txt', text: images.join("\n") + "\n")
-                    images.each { image ->
-                        echo "Scanning ${image}"
-                        scanImage(image)
+
+                    withCredentials([usernamePassword(credentialsId: 'hub.docker.com', passwordVariable: 'PASS', usernameVariable: 'USER')]) {
+                        sh '''
+                            set -eu
+                            export TRIVY_CACHE_DIR="/mnt/jenkins/trivy-${JOB_NAME}/"
+
+                            cat <<'EOF' > "$WORKSPACE/scan-one.sh"
+#!/bin/sh
+set -eu
+IMAGE="$1"
+IMAGE_ID=$(printf '%s' "$IMAGE" | sed 's#[/:]#-#g')
+TrivyLog="$WORKSPACE/trivy-${IMAGE_ID}.xml"
+ClairBomLog="$WORKSPACE/claircore-bom-${IMAGE_ID}.txt"
+FailLog="$WORKSPACE/scan-failed-${IMAGE_ID}.txt"
+CID=""
+
+cleanup() {
+    if [ -n "$CID" ]; then
+        docker rm -f "$CID" >/dev/null 2>&1 || true
+    fi
+    docker rmi "$IMAGE" >/dev/null 2>&1 || true
+}
+trap cleanup EXIT
+
+echo "Scanning $IMAGE"
+if ! docker pull -q "$IMAGE"; then
+    echo "$IMAGE (docker pull failed)" > "$FailLog"
+    exit 0
+fi
+
+if ! /usr/local/bin/trivy -q \
+    --cache-dir "$TRIVY_CACHE_DIR" \
+    image \
+    --cache-backend memory \
+    --image-src docker \
+    --skip-db-update \
+    --skip-java-db-update \
+    --format template \
+    --template @/usr/local/bin/contrib/junit.tpl \
+    -o "$TrivyLog" \
+    --timeout 10m0s \
+    --ignore-unfixed \
+    --exit-code 0 \
+    --severity HIGH,CRITICAL \
+    "$IMAGE"; then
+    echo "$IMAGE (trivy scan failed)" > "$FailLog"
+    exit 0
+fi
+
+perl -pi -e 's/<testcase classname="/<testcase classname="'"$IMAGE_ID"' :: /g; s/<testcase name="/<testcase name="'"$IMAGE_ID"' :: /g' "$TrivyLog"
+
+CID=$(docker create "$IMAGE" /)
+docker export "$CID" | "$WORKSPACE/check-claircore-bom" -tar -image "$IMAGE" -out "$ClairBomLog" || true
+echo "Finished $IMAGE"
+EOF
+                            chmod +x "$WORKSPACE/scan-one.sh"
+
+                            sg docker -c '
+                                set -e
+                                trap "docker logout >/dev/null 2>&1 || true" EXIT
+                                echo "$PASS" | docker login -u "$USER" --password-stdin
+                                xargs -P "$SCAN_CONCURRENCY" -n 1 "$WORKSPACE/scan-one.sh" < "$WORKSPACE/list-of-images.txt"
+                            '
+                        '''
+                    }
+
+                    def failedScans = findFiles(glob: 'scan-failed-*.txt')
+                    if (failedScans.length > 0) {
+                        error("Failed to scan ${failedScans.length} image(s). See Slack/build log for details.")
                     }
                     if (findFiles(glob: 'claircore-bom-*.txt').length > 0) {
                         currentBuild.result = 'UNSTABLE'
@@ -225,7 +296,7 @@ PY
             post {
                 always {
                     junit allowEmptyResults: true, skipPublishingChecks: true, testResults: "trivy-*.xml"
-                    archiveArtifacts artifacts: "trivy-*.xml,claircore-bom-*.txt", allowEmptyArchive: true
+                    archiveArtifacts artifacts: "trivy-*.xml,claircore-bom-*.txt,scan-failed-*.txt", allowEmptyArchive: true
                 }
             }
         }
@@ -238,7 +309,7 @@ PY
                     def summary = generateImageSummary('list-of-images.txt')
 
                     addSummary(icon: 'symbol-aperture-outline plugin-ionicons-api',
-                        text: "<pre>${summary}</pre>"
+                        text: summary
                     )
                     writeFile(file: 'image-summary.html', text: summary)
                 }
@@ -246,28 +317,32 @@ PY
         }
         success {
             script {
+                def target = env.SCAN_TARGET ? "`${env.SCAN_TARGET}` (${env.IMAGE_COUNT} images)" : params.OPERATOR
                 def trivySummary = getTrivyCveSummary('trivy-*.xml')
                 def claircoreSummary = getClaircoreBomSummary('claircore-bom-*.txt')
                 def findings = "${trivySummary}${claircoreSummary}"
                 if (findings) {
-                    slackSend channel: '#cloud-dev-ci', color: '#F6F930', message: "Image vulnerability scan finished with findings.${findings} Please check the log ${BUILD_URL}"
+                    slackSend channel: '#cloud-dev-ci', color: '#F6F930', message: "Image vulnerability scan finished with findings for ${target}.${findings} Please check the log ${BUILD_URL}"
                 } else {
-                    slackSend channel: '#cloud-dev-ci', color: '#00FF00', message: "Image vulnerability scan finished, no HIGH/CRITICAL CVEs or ClairCore SBOM issues found. ${BUILD_URL}"
+                    slackSend channel: '#cloud-dev-ci', color: '#00FF00', message: "Image vulnerability scan finished for ${target}, no HIGH/CRITICAL CVEs or ClairCore SBOM issues found. ${BUILD_URL}"
                 }
             }
         }
         unstable {
             script {
+                def target = env.SCAN_TARGET ? "`${env.SCAN_TARGET}` (${env.IMAGE_COUNT} images)" : params.OPERATOR
                 def trivySummary = getTrivyCveSummary('trivy-*.xml')
                 def claircoreSummary = getClaircoreBomSummary('claircore-bom-*.txt')
-                slackSend channel: '#cloud-dev-ci', color: '#F6F930', message: "Image vulnerability scan unstable.${trivySummary}${claircoreSummary} Please check the log ${BUILD_URL}"
+                slackSend channel: '#cloud-dev-ci', color: '#F6F930', message: "Image vulnerability scan unstable for ${target}.${trivySummary}${claircoreSummary} Please check the log ${BUILD_URL}"
             }
         }
         failure {
             script {
+                def target = env.SCAN_TARGET ? "`${env.SCAN_TARGET}` (${env.IMAGE_COUNT} images)" : params.OPERATOR
                 def trivySummary = getTrivyCveSummary('trivy-*.xml')
                 def claircoreSummary = getClaircoreBomSummary('claircore-bom-*.txt')
-                slackSend channel: '#cloud-dev-ci', color: '#FF0000', message: "Image vulnerability scan failed.${trivySummary}${claircoreSummary} Please check the log ${BUILD_URL}"
+                def scanFailures = getScanFailuresSummary('scan-failed-*.txt')
+                slackSend channel: '#cloud-dev-ci', color: '#FF0000', message: "Image vulnerability scan failed for ${target}.${scanFailures}${trivySummary}${claircoreSummary} Please check the log ${BUILD_URL}"
             }
         }
         cleanup {
