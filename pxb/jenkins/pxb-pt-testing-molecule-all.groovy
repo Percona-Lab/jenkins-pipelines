@@ -16,8 +16,8 @@ pipeline {
     }
     parameters {
         choice(
-            choices: ['pxb_80', 'pxb_innovation', 'pxb_84'],
-            description: 'Choose the product version to test: PXB8.0, PXB8.4 OR pxb_innovation',
+            choices: ['pxb_80', 'pxb_innovation', 'pxb_84', 'pxb_97'],
+            description: 'Choose the product version to test: PXB8.0, PXB8.4, PXB9.7 OR pxb_innovation',
             name: 'product_to_test'
         )
         choice(
@@ -118,6 +118,8 @@ void runpxbptjob(String scenario_to_test) {
             server = "ms-80"
         } else if (product_to_test == "pxb_84") {
             server = "ms-84"
+        } else if (product_to_test == "pxb_97") {
+            server = "ms-97"
         } else {
             echo "Not added support for this product version"
         }
@@ -128,6 +130,8 @@ void runpxbptjob(String scenario_to_test) {
             server = "ps-80"
         } else if (product_to_test == "pxb_84") {
             server = "ps-84"
+        } else if (product_to_test == "pxb_97") {
+            server = "ps-97"
         } else {
             echo "Not added support for this product version"
         }

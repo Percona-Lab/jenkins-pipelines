@@ -7,8 +7,9 @@
 
 def pxb80PackageTesting() {
     return [
-        'debian-11',
-        'debian-11-arm',
+        // PS 8.0 EOL repo has no packages for debian-11 and al-2023 (not in the PS 8.0 package testing list either)
+        //'debian-11',
+        //'debian-11-arm',
         'debian-12',
         'debian-12-arm',
         'oracle-8',
@@ -25,8 +26,8 @@ def pxb80PackageTesting() {
         'ubuntu-jammy-arm',
         'ubuntu-noble',
         'ubuntu-noble-arm',
-        'al-2023',
-        'al-2023-arm'
+        //'al-2023',
+        //'al-2023-arm'
     ]
 }
 
@@ -336,14 +337,10 @@ def moleculeParallelTestPXBALL(allOS, operatingSystems, moleculeDir) {
                                     // collection with MOLECULE_SCENARIO_NAME.
                                     env.SBOM_EXPECTED_PLATFORMS = osList.join(',')
 
-                                    if (REPO_TYPE == 'PRO') {
-                                        withCredentials([usernamePassword(credentialsId: 'PS_PRIVATE_REPO_ACCESS', passwordVariable: 'PASSWORD', usernameVariable: 'USERNAME')]) {
-                                            script {
-                                                moleculeParallelTestPXBALL(pxbAllOS, osList, "molecule/pxb-package-testing/")
-                                            }
-                                        }
-                                    }
-                                    else {
+                                    // USERNAME/PASSWORD are needed for PRO repos and also for the
+                                    // PS 8.0 EOL private repo (pxb_80, and pxb_84 major_upgrade which
+                                    // installs PS 8.0 first), so bind them regardless of REPO_TYPE.
+                                    withCredentials([usernamePassword(credentialsId: 'PS_PRIVATE_REPO_ACCESS', passwordVariable: 'PASSWORD', usernameVariable: 'USERNAME')]) {
                                         moleculeParallelTestPXBALL(pxbAllOS, osList, "molecule/pxb-package-testing/")
                                     }
 

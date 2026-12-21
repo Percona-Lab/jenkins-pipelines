@@ -12,6 +12,20 @@ def PXBskipOSNONPRO() {
 }
 
 
+// PXB 8.0 is not supported on these OS
+def PXB80skipOS() {
+  return ['ubuntu-resolute', 'debian-13', 'rhel-10', 'al-2023']
+}
+
+// OS to skip for this run: the REPO_TYPE list, plus PXB80skipOS() for PXB 8.0
+def PXBskipOS() {
+  def skip = (params.REPO_TYPE == 'PRO') ? PXBskipOSPRO() : PXBskipOSNONPRO()
+  if (env.PXB_RELEASE == '80') {
+    skip = skip + PXB80skipOS()
+  }
+  return skip
+}
+
 def noSkip() {
   return []
 }
@@ -91,6 +105,35 @@ def deleteBuildInstances(){
 }
 
 
+// Starts the package tests once the tarballs passed. Called from post success
+// AND post unstable: a failing SBOM check marks this job UNSTABLE (see the
+// tarball stage), and that alone must not stop the package testing.
+def triggerPackageTesting() {
+    def product_to_test = ""
+
+    def PXB_RELEASE = params.PXB_VERSION.tokenize('-')[0].tokenize('.').with { it[0] + it[1] }
+
+    if (PXB_RELEASE == "80") {
+        product_to_test = "pxb_80"
+    } else if (PXB_RELEASE == "84") {
+        product_to_test = "pxb_84"
+    } else if (PXB_RELEASE == "97") {
+        product_to_test = "pxb_97"
+    }
+    else {
+        product_to_test = "pxb_innovation"
+    }
+
+    build job: 'pxb-package-testing-molecule-all', propagate: false, wait: false, parameters: [
+        string(name: 'product_to_test', value: "${product_to_test}"),
+        string(name: 'install_repo', value: "${params.TESTING_REPO}"),
+        string(name: 'git_repo', value: "https://github.com/${params.TESTING_GIT_ACCOUNT}/package-testing.git"),
+        string(name: 'TESTING_BRANCH', value: "${params.TESTING_BRANCH}"),
+        string(name: 'upstream', value: "no")
+    ]
+}
+
+
 pipeline {
   agent {
 
@@ -105,6 +148,13 @@ pipeline {
     TESTING_BRANCH = "${params.TESTING_BRANCH}";
     TESTING_GIT_ACCOUNT = "${params.TESTING_GIT_ACCOUNT}";
     REPO_TYPE = "${params.REPO_TYPE}";
+    SBOM_CHECK_MODE = "${params.SBOM_CHECK_MODE}";
+    SBOM_VULN_MODE = "${params.SBOM_VULN_MODE}";
+    SBOM_EXTERNAL_TOOLS = "${params.SBOM_EXTERNAL_TOOLS}";
+    SBOM_LICENSE_STRICT = "1";
+    // The targets fetch their SBOM collections (*_sbom.zip) into this
+    // directory; package-testing tasks/check_sbom.yml reads it.
+    WORKSPACE_VAR = "${env.WORKSPACE}";
   }
   parameters {
     string(
@@ -136,6 +186,21 @@ pipeline {
         choices: ['main', 'testing'],
         description: 'Choose the product to test',
         name: 'TESTING_REPO'
+    )
+    choice(
+        choices: ['warn', 'enforce', 'off'],
+        description: 'SBOM verification of the files shipped in the regular and minimal tarballs (sbom/). warn: validate them when the tarball ships them, skip when it does not. enforce: require them. off: skip entirely. A failing check marks the build UNSTABLE, not FAILURE.',
+        name: 'SBOM_CHECK_MODE'
+    )
+    choice(
+        choices: ['warn', 'enforce', 'off'],
+        description: 'Vulnerability scanning of the SBOM. Gated separately from SBOM_CHECK_MODE so a new upstream CVE in a bundled library does not fail tarball testing.',
+        name: 'SBOM_VULN_MODE'
+    )
+    booleanParam(
+        defaultValue: true,
+        description: 'Install trivy and cyclonedx-cli once, on this Jenkins agent, and run the SBOM schema validation and vulnerability scan there over the files every target collected. Untick to skip them; the checks then report as skipped rather than failing.',
+        name: 'SBOM_EXTERNAL_TOOLS'
     )
   }
   options {
@@ -177,17 +242,38 @@ pipeline {
     stage('Run tarball molecule') {
       steps {
           script {
+              // Every launched platform must send back two SBOM collections
+              // (runSbomChecks): <scenario> for the regular tarball and
+              // <scenario>-minimal for the minimal one (package-testing
+              // molecule/pxb-binary-tarball/tasks/main.yml).
+              def sbomSkip = PXBskipOS()
+              def sbomPlatforms = []
+              for (os in pxbTarball()) {
+                  if (!sbomSkip.contains(os)) {
+                      sbomPlatforms << os
+                      sbomPlatforms << "${os}-minimal"
+                  }
+              }
+              env.SBOM_EXPECTED_PLATFORMS = sbomPlatforms.join(',')
+
               withCredentials([usernamePassword(credentialsId: 'PS_PRIVATE_REPO_ACCESS', passwordVariable: 'PASSWORD', usernameVariable: 'USERNAME')]) {
-                if (params.REPO_TYPE == 'PRO') {
-                  moleculeParallelTestSkip(pxbTarball(), env.MOLECULE_DIR, PXBskipOSPRO())
-                } else if (params.REPO_TYPE != 'PRO') {
-                  moleculeParallelTestSkip(pxbTarball(), env.MOLECULE_DIR, PXBskipOSNONPRO())
-                }
-                else {
-                  error "Release type not recognized"
-                }
+                moleculeParallelTestSkip(pxbTarball(), env.MOLECULE_DIR, sbomSkip)
               }
           }
+      }
+      post {
+        always {
+          script {
+            // The checks run HERE, once per collection, over the zips the
+            // targets fetched back. In post/always so a failed platform does
+            // not stop the others from being checked. UNSTABLE, not FAILURE:
+            // an SBOM finding must not stop the package testing triggered
+            // below.
+            runSbomChecks(product: 'pxb', failureResult: 'UNSTABLE')
+            archiveSbomFiles()
+          }
+          junit testResults: 'sbom-junit.xml', keepLongStdio: true, allowEmptyResults: true
+        }
       }
     }
 
@@ -204,32 +290,15 @@ pipeline {
     }
 
     success {
-        script {
-            
-        def product_to_test = ""
-        
-        def PXB_RELEASE = params.PXB_VERSION.tokenize('-')[0].tokenize('.').with { it[0] + it[1] }
+      script {
+        triggerPackageTesting()
+      }
+    }
 
-        if (PXB_RELEASE == "80") {
-            product_to_test = "pxb_80"
-        } else if (PXB_RELEASE == "84") {
-            product_to_test = "pxb_84"
-        } else if (PXB_RELEASE == "97") {
-            product_to_test = "pxb_97"
-        }
-        else {
-            product_to_test = "pxb_innovation"
-        }
-
-        build job: 'pxb-package-testing-molecule-all', propagate: false, wait: false, parameters: [
-            string(name: 'product_to_test', value: "${product_to_test}"),
-            string(name: 'install_repo', value: "${params.TESTING_REPO}"),
-            string(name: 'git_repo', value: "https://github.com/${params.TESTING_GIT_ACCOUNT}/package-testing.git"),
-            string(name: 'TESTING_BRANCH', value: "${params.TESTING_BRANCH}"),
-            string(name: 'upstream', value: "no")
-        ]
-
-        }
+    unstable {
+      script {
+        triggerPackageTesting()
+      }
     }
 
   }
