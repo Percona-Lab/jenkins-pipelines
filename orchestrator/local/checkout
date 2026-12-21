@@ -12,6 +12,22 @@ ROOT = Path(__file__).resolve().parents[2]
 SOURCES = ROOT / "orchestrator/sources"
 PRODUCT = SOURCES / "orchestrator"
 SHA = re.compile(r"[0-9a-f]{40}")
+# Jenkins binds the JNKPercona credential to this variable around the checkout only.
+TOKEN = "JNKPercona_token"
+# Git runs this helper when github.com asks for a login, for example for a private repository.
+# The helper reads the token from the environment, so the token never appears in a URL,
+# in a command line or in the clone's .git/config.
+AUTH = (
+    "-c",
+    "credential.helper=",
+    "-c",
+    "credential.https://github.com.helper="
+    f'!f() {{ test "$1" = get && echo username=x-access-token && echo "password=${{{TOKEN}}}"; }}; f',
+)
+
+
+def auth():
+    return AUTH if os.getenv(TOKEN) else ()
 
 
 def git(directory, *args):
@@ -33,10 +49,10 @@ def checkout(stage):
     # A prior checkout must never supply objects, scripts or files to this run.
     SOURCES.mkdir()
     if SHA.fullmatch(ref):
-        git(ROOT, "clone", "--no-checkout", "--", repository, str(PRODUCT))
+        git(ROOT, *auth(), "clone", "--no-checkout", "--", repository, str(PRODUCT))
         git(PRODUCT, "checkout", "--detach", ref)
     else:
-        git(ROOT, "clone", "--branch", ref, "--", repository, str(PRODUCT))
+        git(ROOT, *auth(), "clone", "--branch", ref, "--", repository, str(PRODUCT))
     actual = git(PRODUCT, "rev-parse", "--verify", "HEAD^{commit}")
     if not SHA.fullmatch(actual) or (expected and expected != actual):
         raise SystemExit(f"EXPECTED_SHA {expected} differs from checkout {actual}")

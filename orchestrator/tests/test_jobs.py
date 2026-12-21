@@ -295,6 +295,46 @@ class Jobs(unittest.TestCase):
         proof = json.loads((self.jobs / "checkout-proof/system.json").read_text())
         self.assertEqual((proof["expected_sha"], proof["sha"], proof["branch"]), ("", self.sha, "v1"))
 
+    def test_github_token_reaches_git_only_through_the_credential_helper(self):
+        token = "ghp_" + "t" * 36
+        log = self.work / "git-args"
+        real = shutil.which("git", path=self.env["PATH"])
+        shim = self.work / "git"
+        shim.write_text(
+            "#!/usr/bin/python3 -I\nimport json, os, sys\n"
+            f"open({str(log)!r}, 'a').write(json.dumps(sys.argv[1:]) + '\\n')\n"
+            f"os.execv({real!r}, ['git', *sys.argv[1:]])\n"
+        )
+        shim.chmod(0o755)
+        for sha in (self.sha, None):
+            with self.subTest(pinned=bool(sha)):
+                extra = {"JNKPercona_token": token}
+                if sha:
+                    extra["BRANCH"] = sha
+                self.invoke("checkout", "integration", **extra)
+                clones = [args for args in map(json.loads, log.read_text().splitlines()) if "clone" in args]
+                self.assertEqual(len(clones), 1)
+                helper = clones[0][clones[0].index("credential.helper=") + 2]
+                self.assertTrue(helper.startswith("credential.https://github.com.helper=!"))
+                self.assertNotIn(token, log.read_text())
+                for path in (self.runner.PRODUCT / ".git/config", self.jobs / "checkout-proof/integration.json"):
+                    self.assertNotIn(token, path.read_text())
+                # Git gets the token from the helper when github.com asks for a login.
+                filled = subprocess.run(
+                    [real, "-c", "credential.helper=", "-c", helper, "credential", "fill"],
+                    input="protocol=https\nhost=github.com\n\n",
+                    env={**self.env, "JNKPercona_token": token, "GIT_TERMINAL_PROMPT": "0"},
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                )
+                self.assertIn(f"username=x-access-token\npassword={token}\n", filled.stdout)
+                log.unlink()
+                (self.jobs / "checkout-proof/integration.json").unlink()
+                shutil.rmtree(self.jobs / "orchestrator/sources")
+        self.invoke("checkout", "integration")
+        self.assertNotIn("credential.helper=", log.read_text())
+
     def test_wrong_expected_sha_for_every_checkout(self):
         for stage in STAGES:
             with self.subTest(stage=stage):

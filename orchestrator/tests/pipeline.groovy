@@ -14,6 +14,7 @@ def replay(String name, Map options = [:]) {
     def scm = new Object()
     def count = 0
     def stopped = false
+    def token = false
     def passthrough = { Closure body -> body() }
     def ignore = { ignored = null -> }
     def steps = [
@@ -27,6 +28,12 @@ def replay(String name, Map options = [:]) {
         copyArtifactPermission: ignore, skipDefaultCheckout: ignore, skipStagesAfterUnstable: ignore, buildDiscarder: ignore, logRotator: ignore,
         stage: { stage, Closure body -> if (!stopped) { body() } },
         deleteDir: { calls << 'clean' },
+        string: { args -> args },
+        withCredentials: { bindings, Closure body ->
+            assert bindings == [[credentialsId: 'JNKPercona', variable: 'JNKPercona_token']] && !token
+            token = true
+            try { body() } finally { token = false }
+        },
         checkout: { requested ->
             assert requested.is(scm)
             calls << 'scripts'
@@ -42,6 +49,8 @@ def replay(String name, Map options = [:]) {
                 assert env.CVE_SCRIPTS_BRANCH == params.JENKINS_SCRIPTS_BRANCH
                 assert env.CVE_SCAN_TIMER == (options.timer ? 'true' : 'false')
             }
+            // Only the product clone may see the GitHub token, never the product's tests.
+            assert token == command.startsWith('./orchestrator/local/checkout ')
             calls << command.toString()
             if (command.endsWith("checkout ${options.wrong}")) {
                 throw new IllegalStateException('Wrong SHA')
