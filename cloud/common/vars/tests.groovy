@@ -471,6 +471,7 @@ List loadTestNames(String testList, String testSuite, Map opts = [:]) {
 // PG branches with e2e-tests/select-tests.sh pick tests from e2e-tests/tests.yaml (CLOUD-1015);
 // older release branches have only the run-<suite>.csv files. TEST_SUITE may be a suite name
 // (release) or a csv name (run-release.csv): both work on both kinds of branch.
+// tests.yaml has no community suite: community images run the release suite with their image skips.
 List pgTestNames(String testSuite, Map opts) {
     def suite = (testSuite ?: 'release').replaceFirst(/^run-/, '').replaceFirst(/\.csv$/, '')
 
@@ -482,7 +483,8 @@ List pgTestNames(String testSuite, Map opts) {
         return csvTestNames(csvName)
     }
 
-    def args = ['list', '--suite', suite, '--format', 'lines']
+    def community = suite == 'community'
+    def args = ['list', '--suite', community ? 'release' : suite, '--format', 'lines']
     if (opts.platform) {
         args += ['--platform', opts.platform]
     }
@@ -492,9 +494,9 @@ List pgTestNames(String testSuite, Map opts) {
     if (opts.ubiVersion) {
         args += ['--ubi', opts.ubiVersion]
     }
-    def pgMajor = pgMajorVersion(opts.pillarVersion)
-    if (pgMajor) {
-        args += ['--pg-version', pgMajor]
+    def image = pgImage(opts.pillarVersion, community)
+    if (image) {
+        args += ['--image', image]
     }
 
     echo "Selecting tests: e2e-tests/select-tests.sh ${args.join(' ')}"
@@ -518,10 +520,16 @@ List pgTestNames(String testSuite, Map opts) {
     return names
 }
 
-// '16', '16-postgis' and '16-community' -> '16'; 'none' or empty -> ''.
-String pgMajorVersion(String pillarVersion) {
-    def major = (pillarVersion ?: '').tokenize('-')[0] ?: ''
-    return major.isInteger() ? major : ''
+// The --image value of select-tests.sh: the release pillar ('16', '16-postgis', '16-community'),
+// which also sets the PostgreSQL version. The community suite forces community images:
+// '16' -> '16-community', 'none' -> 'community'. 'none' or empty otherwise -> ''.
+String pgImage(String pillarVersion, boolean community) {
+    def pillar = (pillarVersion ?: '').toLowerCase()
+    def major = pillar.tokenize('-')[0] ?: ''
+    if (!major.isInteger()) {
+        return community ? 'community' : ''
+    }
+    return community ? "${major}-community" : pillar
 }
 
 List loadTestList(String testList, String testSuite, Map opts = [:]) {
