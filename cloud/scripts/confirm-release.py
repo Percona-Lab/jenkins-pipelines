@@ -499,7 +499,7 @@ def fetch_json(url: str) -> Any:
         return json.load(response)
 
 
-def fetch_release_cr_images(abbrev: str, version: str) -> Set[str]:
+def fetch_release_cr_images(abbrev: str, version: str) -> Tuple[Set[str], Optional[str]]:
     repo = OPERATOR_REPOSITORIES[abbrev]
     url = f"https://raw.githubusercontent.com/percona/{repo}/v{version}/deploy/cr.yaml"
     log("VS post", f"GET {url}")
@@ -507,10 +507,14 @@ def fetch_release_cr_images(abbrev: str, version: str) -> Set[str]:
         request = Request(url, headers={"User-Agent": "confirm-release"})
         with urlopen(request, timeout=30) as response:
             docs = [doc for doc in yaml.safe_load_all(response.read()) if doc is not None]
-        return collect_images(docs)
+        images = collect_images(docs)
     except (HTTPError, URLError, TimeoutError, yaml.YAMLError) as exc:
         log("VS post", f"could not load cr.yaml from tag v{version}: {exc}")
-        return set()
+        return set(), f"Could not load deploy/cr.yaml from tag v{version} ({url}): {exc}"
+    if not images:
+        log("VS post", f"no images found in cr.yaml from tag v{version}")
+        return set(), f"No images found in deploy/cr.yaml at tag v{version}: {url}"
+    return images, None
 
 
 def check_live_vs(
@@ -519,6 +523,7 @@ def check_live_vs(
     version: str,
     environment: str,
     base_url: str,
+    cr_error: Optional[str] = None,
 ) -> List[str]:
     url = f"{base_url.rstrip('/')}/{abbrev}-operator/{version}"
     section = f"VS {environment}"
@@ -542,9 +547,10 @@ def check_live_vs(
         log(section, "endpoint returned no recommended images")
         return [f"{environment} endpoint has no recommended images for {abbrev}-operator {version}: {url}"]
 
-    if not images:
+    if cr_error or not images:
         log_list(section, "recommended images", sorted(recommended))
-        return []
+        reason = cr_error or f"no release images available to compare for {abbrev}-operator {version}"
+        return [f"Cannot verify {environment} endpoint recommended images: {reason}"]
 
     missing = images_missing_from_recommended(images, recommended)
     log_recommended_comparison(section, images, recommended, missing)
@@ -1408,13 +1414,14 @@ def run_pre_release(args: argparse.Namespace) -> int:
 def run_post_release(args: argparse.Namespace) -> int:
     log("confirm-release", f"{args.abbrev} {args.version} (post)")
 
-    release_images = fetch_release_cr_images(args.abbrev, args.version)
+    release_images, cr_error = fetch_release_cr_images(args.abbrev, args.version)
     vs_dev_endpoint_errors = check_live_vs(
         release_images,
         args.abbrev,
         args.version,
         "development",
         VS_ENDPOINTS["development"],
+        cr_error=cr_error,
     )
     vs_prod_endpoint_errors = check_live_vs(
         release_images,
@@ -1422,6 +1429,7 @@ def run_post_release(args: argparse.Namespace) -> int:
         args.version,
         "production",
         VS_ENDPOINTS["production"],
+        cr_error=cr_error,
     )
 
     op_lab_errors, op_lab_details, op_lab_digest, op_lab_image = check_operator_image(
