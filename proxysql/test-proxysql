@@ -180,8 +180,8 @@ if [[ "${PXC_VERSION}" == "PXC97" ]]; then
       http://downloads.percona.com/downloads/Percona-XtraDB-Cluster-97/Percona-XtraDB-Cluster-${LATEST_VERSION_97}/binary/tarball/Percona-XtraDB-Cluster_${LATEST_VERSION_97}-${VERSION_SUFFIX_97}_Linux.x86_64.glibc${glibc_version}-minimal.tar.gz
 
   # Installing PXC-9.7 client package
-  enable_repo pxc-9x-innovation testing
-  install_package percona-xtradb-cluster-client-9.7
+  enable_repo pxc-97-lts release
+  install_package percona-xtradb-cluster-client
 elif [[ "${PXC_VERSION}" == "PXC96" ]]; then
   # Fetch PXC versions
   LATEST_VERSION_96=$(git ls-remote --refs --sort='version:refname' --tags https://github.com/percona/percona-xtradb-cluster | \
