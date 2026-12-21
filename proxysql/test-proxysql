@@ -74,7 +74,7 @@ function get_glibc_version {
     "oraclelinux:8" | "ol:8")
       echo "2.28"
       ;;
-    "oraclelinux:9" | "ol:9" | "ol:9.6" | "ol:9.7")
+    "oraclelinux:9" | "ol:9" | "ol:9.6" | "ol:9.7" | "ol:9.9")
       echo "2.34"
       ;;
     "oraclelinux:10"* | "ol:10"*)
@@ -177,7 +177,7 @@ if [[ "${PXC_VERSION}" == "PXC97" ]]; then
 
   # Downloading PXC-9.7 tarball package
   sudo wget -q -O ${WORKDIR_ABS}/WORKDIR/Percona-XtraDB-Cluster_${LATEST_VERSION_97}_Linux.x86_64.glibc${glibc_version}-minimal.tar.gz\
-      http://downloads.percona.com/downloads/Percona-XtraDB-Cluster-9.7/Percona-XtraDB-Cluster-${LATEST_VERSION_97}/binary/tarball/Percona-XtraDB-Cluster_${LATEST_VERSION_97}-${VERSION_SUFFIX_97}_Linux.x86_64.glibc${glibc_version}-minimal.tar.gz
+      http://downloads.percona.com/downloads/Percona-XtraDB-Cluster-97/Percona-XtraDB-Cluster-${LATEST_VERSION_97}/binary/tarball/Percona-XtraDB-Cluster_${LATEST_VERSION_97}-${VERSION_SUFFIX_97}_Linux.x86_64.glibc${glibc_version}-minimal.tar.gz
 
   # Installing PXC-9.7 client package
   enable_repo pxc-9x-innovation testing
