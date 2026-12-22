@@ -13,6 +13,9 @@ library changelog: false, identifier: 'lib@hetzner', retriever: modernSCM([
 //   2. Approval, holding no agent: a person confirms the release to percona (APPROVERS, APPROVAL_HOURS).
 //   3. jenkins/scripts/promote.sh copies the same digests under the same tags from perconalab to docker.io/percona,
 //      verifying the signatures on both sides. Nothing is rebuilt.
+// AUTO_RELOCK (started by hetzner-valkey-wolfi-cve-watch when a published image has a finding with a fixed Wolfi
+// package): re-resolves the lock files; when they changed, jenkins/scripts/relock-pr.sh pushes them as branch
+// auto/relock-<series>-<stamp> plus tag relock-<series>-<stamp>, opens a PR, and a release build of that tag is queued.
 // The repo's jenkins/README.md describes the keys and credentials. Parameters reach the shell steps as environment
 // variables, never interpolated into the script text.
 
@@ -85,6 +88,11 @@ pipeline {
             description: 'Re-resolve the image lock files instead of releasing: they are archived for a human to commit, nothing is published',
             name: 'RELOCK'
         )
+        booleanParam(
+            defaultValue: false,
+            description: 'Started by the CVE watch: re-resolve the lock files; when they changed, push them as a branch and tag, open a PR and queue a release build of the tag (needs valkey-wolfi-github-token)',
+            name: 'AUTO_RELOCK'
+        )
         string(
             defaultValue: '100',
             description: 'Free disk (GB) the preflight requires on the build agent',
@@ -129,8 +137,10 @@ pipeline {
                 }
                 stage('Preflight') {
                     steps {
-                        // RELOCK and MIN_GB reach the script as the job parameters
-                        sh 'jenkins/scripts/preflight.sh release'
+                        // RELOCK and MIN_GB reach the script as the job parameters; AUTO_RELOCK is a relock too
+                        withEnv(["RELOCK=${params.RELOCK || params.AUTO_RELOCK}"]) {
+                            sh 'jenkins/scripts/preflight.sh release'
+                        }
                     }
                 }
                 stage('Keys') {
@@ -143,14 +153,46 @@ pipeline {
                     }
                 }
                 stage('Relock') {
-                    when { expression { params.RELOCK } }
+                    when { expression { params.RELOCK || params.AUTO_RELOCK } }
                     steps {
                         sh 'make tools-pull phase-a REPRO=0 && make registry-up images-lock'
                         archiveArtifacts artifacts: "series/${params.SERIES}/images/*.lock.json", fingerprint: true
                     }
                 }
+                stage('Relock PR and release build') {
+                    when { expression { params.AUTO_RELOCK } }
+                    steps {
+                        withCredentials([string(credentialsId: 'valkey-wolfi-github-token', variable: 'GITHUB_TOKEN')]) {
+                            script {
+                                // the last line of stdout: the tag pushed, or "unchanged"
+                                env.RELOCK_TAG = sh(script: 'jenkins/scripts/relock-pr.sh push "$SERIES"',
+                                    returnStdout: true).trim().readLines().last()
+                            }
+                        }
+                        script {
+                            if (env.RELOCK_TAG == 'unchanged') {
+                                currentBuild.description = "${params.SERIES}: relock changed no package version"
+                            } else {
+                                currentBuild.description = "${params.SERIES}: ${env.RELOCK_TAG}"
+                                // queued: this job runs one build at a time, the release starts when this one ends
+                                build job: env.JOB_NAME, wait: false, parameters: [
+                                    string(name: 'CLOUD', value: params.CLOUD),
+                                    string(name: 'GIT_REPO', value: params.GIT_REPO),
+                                    string(name: 'GIT_BRANCH', value: "refs/tags/${env.RELOCK_TAG}"),
+                                    string(name: 'SERIES', value: params.SERIES),
+                                    string(name: 'TRIVY_SEVERITY', value: params.TRIVY_SEVERITY),
+                                    string(name: 'APPROVERS', value: params.APPROVERS),
+                                    string(name: 'APPROVAL_HOURS', value: params.APPROVAL_HOURS),
+                                    booleanParam(name: 'RELOCK', value: false),
+                                    booleanParam(name: 'AUTO_RELOCK', value: false),
+                                    string(name: 'MIN_GB', value: params.MIN_GB)
+                                ]
+                            }
+                        }
+                    }
+                }
                 stage('Build, test, scan, sign') {
-                    when { expression { !params.RELOCK } }
+                    when { expression { !params.RELOCK && !params.AUTO_RELOCK } }
                     steps {
                         withCredentials([string(credentialsId: 'valkey-wolfi-cosign-password', variable: 'COSIGN_PASSWORD')]) {
                             // BUILD_ID would add a -<build number> tag to every image (scripts/apko-build.sh): not for releases
@@ -159,7 +201,7 @@ pipeline {
                     }
                 }
                 stage('Push to perconalab') {
-                    when { expression { !params.RELOCK } }
+                    when { expression { !params.RELOCK && !params.AUTO_RELOCK } }
                     steps {
                         withCredentials([usernamePassword(credentialsId: env.DOCKER_HUB_CREDENTIALS,
                                 usernameVariable: 'DOCKER_USER', passwordVariable: 'DOCKER_PASS')]) {
@@ -169,7 +211,7 @@ pipeline {
                     }
                 }
                 stage('Trivy: perconalab images') {
-                    when { expression { !params.RELOCK } }
+                    when { expression { !params.RELOCK && !params.AUTO_RELOCK } }
                     steps {
                         withCredentials([usernamePassword(credentialsId: env.DOCKER_HUB_CREDENTIALS,
                                 usernameVariable: 'DOCKER_USER', passwordVariable: 'DOCKER_PASS')]) {
@@ -196,7 +238,7 @@ pipeline {
         }
 
         stage('Approve release to percona') {
-            when { expression { !params.RELOCK } }
+            when { expression { !params.RELOCK && !params.AUTO_RELOCK } }
             steps {
                 slackNotify("#releases-ci", "#FFFF00",
                     "[${JOB_NAME}]: Valkey Wolfi ${params.SERIES} is in perconalab with no CVE findings, waiting for approval to release to percona - [${BUILD_URL}input]")
@@ -215,7 +257,7 @@ pipeline {
         }
 
         stage('Release to percona') {
-            when { expression { !params.RELOCK } }
+            when { expression { !params.RELOCK && !params.AUTO_RELOCK } }
             agent { label params.CLOUD == 'Hetzner' ? 'docker-x64' : 'docker-32gb' }
             options { timeout(time: 2, unit: 'HOURS') }
             steps {
@@ -244,7 +286,9 @@ pipeline {
         success {
             slackNotify("#releases-ci", "#00FF00",
                 "[${JOB_NAME}]: Valkey Wolfi ${params.SERIES} " +
-                (params.RELOCK ? 'lock files re-resolved' : "released to percona (approved by ${env.APPROVED_BY})") +
+                (params.AUTO_RELOCK ? (env.RELOCK_TAG == 'unchanged' ? 'relock changed no package version, nothing to rebuild' :
+                    "lock files re-resolved, release build of ${env.RELOCK_TAG} queued") :
+                 params.RELOCK ? 'lock files re-resolved' : "released to percona (approved by ${env.APPROVED_BY})") +
                 " - [${BUILD_URL}]")
         }
         aborted {
