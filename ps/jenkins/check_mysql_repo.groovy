@@ -130,7 +130,7 @@ pipeline {
         string(
             name: 'BUG_MAP_JOB',
             defaultValue: 'check-oracle-cpu',
-            description: 'Jenkins job that archives cpu-bug-cve.json. Blank skips the CVE column.'
+            description: 'Jenkins job that archives cpu-bug-cve.json. Blank leaves the CVE and CVSS columns empty.'
         )
     }
     triggers {
@@ -367,7 +367,7 @@ pipeline {
                     // cpu-bug-cve.json is the bug-id to CVE map archived by the
                     // Oracle monitor. An anonymous GET of the artifact URL is
                     // 403. That job allows every job to copy its artifacts.
-                    // Blank BUG_MAP_JOB leaves the CVE column out.
+                    // Blank BUG_MAP_JOB leaves the CVE and CVSS columns empty.
                     // null means this build started before the parameter
                     // existed, so use the default job.
                     // Reuse the map copied in Check MySQL Repos. A second
@@ -672,6 +672,7 @@ CSV Reports: ${artifactUrl}"""
                     def countText = env.MYSQL_NEW_TAG_COUNT ?: '0'
                     def count = countText.isInteger() ? countText.toInteger() : 0
                     def result = currentBuild.currentResult ?: 'SUCCESS'
+                    env.MYSQL_TRACKED_CSV = '0'
                     def text
                     if (count == 0 && env.MYSQL_CVE_REFRESH == '1') {
                         text = 'CVE map changed. Refreshed recorded tag CSV.'
@@ -684,6 +685,9 @@ CSV Reports: ${artifactUrl}"""
                             script: "find csv_output -maxdepth 1 -type f -name '*_no_ai.csv' -printf '%f\\n' | sort | paste -sd, -",
                             returnStdout: true
                         ).trim()
+                        if (csvs) {
+                            env.MYSQL_TRACKED_CSV = '1'
+                        }
                         text = csvs ? "CSV written: ${csvs}" : "New tags: ${count}. No CSV."
                     }
                     if (count == 0 && result == 'SUCCESS' && env.MYSQL_CVE_REFRESH != '1') {
@@ -705,9 +709,11 @@ CSV Reports: ${artifactUrl}"""
                 // quietPeriod lets this build finish so specific(SOURCE_BUILD)
                 // can see the archived CSV and slack-threads.json.
                 def result = currentBuild.currentResult ?: 'SUCCESS'
-                def newTags = (env.MYSQL_NEW_TAG_COUNT ?: '0') != '0' && env.MYSQL_SEEDED != '1'
+                // A 9.x-only tag is still SUCCESS and has no *_no_ai.csv.
+                // Starting the downstream jobs then fails their artifact copy.
+                def tracked = env.MYSQL_TRACKED_CSV == '1'
                 def refresh = env.MYSQL_CVE_REFRESH == '1'
-                if (result == 'SUCCESS' && newTags) {
+                if (result == 'SUCCESS' && tracked) {
                     try {
                         build job: AI_JOB, wait: false, propagate: false, quietPeriod: 60, parameters: [
                             string(name: 'SOURCE_BUILD', value: env.BUILD_NUMBER),
@@ -717,6 +723,18 @@ CSV Reports: ${artifactUrl}"""
                             throw err
                         }
                         echo "WARNING: did not start ${AI_JOB}: ${err}"
+                    }
+                    try {
+                        build job: SHEET_JOB, wait: false, propagate: false, quietPeriod: 60, parameters: [
+                            string(name: 'SOURCE_JOB', value: env.JOB_NAME),
+                            string(name: 'SOURCE_BUILD', value: env.BUILD_NUMBER),
+                            string(name: 'CSV_FILTER', value: 'csv_output/*_no_ai.csv'),
+                        ]
+                    } catch (Exception err) {
+                        if (err instanceof InterruptedException) {
+                            throw err
+                        }
+                        echo "WARNING: did not start ${SHEET_JOB}: ${err}"
                     }
                 }
                 if (result == 'SUCCESS' && refresh) {
