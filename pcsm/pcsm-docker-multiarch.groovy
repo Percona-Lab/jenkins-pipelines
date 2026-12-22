@@ -129,6 +129,8 @@ def buildArchAndSbom(String arch, String dockerfile) {
     // metadata.component is patched to a proper application/PURL identity
     // anchored to the local image digest (= registry digest post-push,
     // because image manifests are content-addressable).
+    // Also link the root to the top-level components in dependencies[]:
+    // syft doesn't emit that entry and claircore (Red Hat scan) fails without it.
     sh """
         set -e
         LOCAL_DIGEST=\$(docker inspect --format='{{.Id}}' percona-clustersync-mongodb:local-${arch})
@@ -149,7 +151,11 @@ def buildArchAndSbom(String arch, String dockerfile) {
             "name": "percona-clustersync-mongodb",
             "version": \$ver,
             "purl": \$purl
-        }' "${sbomFile}" > "${sbomFile}.tmp" && mv "${sbomFile}.tmp" "${sbomFile}"
+        }
+        | ([.components[]?."bom-ref"]) as \$all
+        | ([.dependencies[]?.dependsOn[]?] | unique) as \$child
+        | .dependencies = ((.dependencies // []) + [{"ref": \$purl, "dependsOn": (\$all - \$child)}])' \\
+            "${sbomFile}" > "${sbomFile}.tmp" && mv "${sbomFile}.tmp" "${sbomFile}"
 
         COMPONENT_COUNT=\$(jq '.components | length' "${sbomFile}")
         if [ "\$COMPONENT_COUNT" -lt 10 ]; then

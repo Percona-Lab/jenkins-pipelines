@@ -1,0 +1,45 @@
+- job:
+    name: hetzner-psmdbmaster-autobuild-RELEASE
+    project-type: pipeline
+    description: |
+        <b>Do not edit this job through the web</b> - it is managed by Jenkins Job Builder
+        (psmdb/jenkins/percona-server-for-mongodb-master.yml); web edits are lost on the next update.<br>
+        PSMDB master builds (PSMDB-2320).
+        <ul>
+        <li><b>Default (schedule):</b> every Saturday ~02:00 (Jenkins server time), all platforms - rpm (ol8/9/10, al2023),
+        deb (jammy, noble, resolute, bookworm, trixie), both arches where available, plus binary tarballs.</li>
+        <li><b>Bi-weekly:</b> a Saturday run is skipped if the last green run of the same schedule is younger than 13 days
+        or master hasn't moved since; a failed run is retried the next Saturday.</li>
+        <li><b>Output:</b> packages (incl. debug) to repo psmdbmaster/experimental, tarballs to downloads TESTING/psmdb-master;
+        the last 2 versions are kept.</li>
+        <li><b>Version:</b> from .bazelrc.target_mongo_version of the built commit, release 0.&lt;YYYYMMDD&gt;.&lt;build&gt;.g&lt;sha7&gt;.</li>
+        <li><b>Manual run:</b> leave SCHEDULE empty - always builds the given PLATFORMS and doesn't affect the schedule.</li>
+        <li><b>More schedules:</b> add a line to the trigger in the yml
+        (cron % PLATFORMS=a,b;SCHEDULE=&lt;own name&gt;;MIN_INTERVAL_DAYS=&lt;n&gt;); each line needs its own SCHEDULE name.
+        A daily line for ol9, noble, resolute is there, commented out; when enabling it, drop those platforms from the bi-weekly line.</li>
+        <li><b>Tests:</b> TESTS=no by default; the package/tarball test jobs don't support master builds yet.</li>
+        <li><b>Failures:</b> the repo is created by rel.cd create-new-repos; a failed upload/sign/push is finished with
+        hetzner-psmdb-autobuild-RECOVERY, not a full rebuild.</li>
+        </ul>
+    pipeline-scm:
+      scm:
+        - git:
+            url: https://github.com/Percona-Lab/jenkins-pipelines.git
+            branches:
+            - 'hetzner'
+            wipe-workspace: false
+      lightweight-checkout: true
+      script-path: psmdb/jenkins/percona-server-for-mongodb-master.groovy
+    # needs the Parameterized Scheduler plugin. one line per schedule:
+    #   PLATFORMS          what to build (see the job parameter), comma separated
+    #   SCHEDULE           its own last-green-run state, so schedules don't skip each other
+    #   MIN_INTERVAL_DAYS  bi-weekly is a weekly timer that skips when the last green
+    #                      run is younger than 13 days, so a failed run is retried a week later
+    # a run is also skipped when the branch head is what the schedule built last time.
+    # to turn daily on, take its platforms out of the bi-weekly line, otherwise they
+    # are built twice on Saturdays.
+    triggers:
+      - parameterized-timer:
+          cron: |
+            H 2 * * 6 % PLATFORMS=all;SCHEDULE=biweekly;MIN_INTERVAL_DAYS=13
+            # H 1 * * * % PLATFORMS=ol9,noble,resolute;SCHEDULE=daily;MIN_INTERVAL_DAYS=0

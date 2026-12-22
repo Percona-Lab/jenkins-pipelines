@@ -49,6 +49,9 @@ void buildStage(String DOCKER_OS, String STAGE_PARAM) {
             # Use the GitHub mirror instead of git.savannah.gnu.org
             sed -i 's|git.savannah.gnu.org/git|github.com/cgitmirror|g' ps_builder.sh
             grep -n 'github.com/cgitmirror' ps_builder.sh || true
+            # Rename *.ddeb debug packages to *.deb right before they are copied to the deb folders
+            sed -i 's#^\\( *\\)cp \\\$WORKDIR/\\*\\.deb \\\$WORKDIR/deb\$#\\1for ddeb in \$WORKDIR/*.ddeb; do\\n\\1    [ -e "\${ddeb}" ] || continue\\n\\1    mv -v "\${ddeb}" "\${ddeb%.ddeb}.deb"\\n\\1done\\n&#' ps_builder.sh
+            grep -n -B1 -A5 'for ddeb in' ps_builder.sh || true
             export build_dir=\$(pwd -P)
             SBOM_PARAM=""
             if [ "${ENABLE_SBOM}" = "ON" ]; then SBOM_PARAM="--sbom=1"; fi
@@ -403,7 +406,7 @@ def call(Map args) {
                 echo 'Skipped: not in BUILD_STAGES filter'
                 return
             }
-            node(cloud == 'Hetzner' ? 'docker-aarch64' : 'docker-32gb-aarch64') {
+            node(cloud == 'Hetzner' ? 'docker-aarch64' : 'docker-64gb-aarch64') {
                 cleanUpWS()
                 installCli()
                 unstash 'properties'
@@ -525,27 +528,6 @@ def call(Map args) {
         }
     }
 
-    stagesMap['Oracle Linux 9 ZenFS tarball'] = {
-        stage('Oracle Linux 9 ZenFS tarball') {
-            if (!shouldRun('Oracle Linux 9 ZenFS tarball')) {
-                echo 'Skipped: not in BUILD_STAGES filter'
-                return
-            }
-            node(cloud == 'Hetzner' ? 'docker-x64' : 'docker-32gb') {
-                cleanUpWS()
-                installCli()
-                unstash 'properties'
-                popArtifactFolder(cloud, 'source_tarball/', awsStashPath)
-                if (fipsMode == 'YES') {
-                    echo 'The step is skipped'
-                } else {
-                    buildStage('oraclelinux:9', '--build_tarball=1 --with_zenfs=1')
-                    if (experimentalMode == 'NO') { pushArtifactFolder(cloud, 'tarball/', awsStashPath) }
-                }
-            }
-        }
-    }
-
     stagesMap['Oracle Linux 9 debug tarball'] = {
         stage('Oracle Linux 9 debug tarball') {
             if (!shouldRun('Oracle Linux 9 debug tarball')) {
@@ -561,6 +543,27 @@ def call(Map args) {
                     buildStage('oraclelinux:9', '--debug=1 --build_tarball=1 --enable_fipsmode=1')
                 } else {
                     buildStage('oraclelinux:9', '--debug=1 --build_tarball=1')
+                }
+                if (experimentalMode == 'NO') { pushArtifactFolder(cloud, 'tarball/', awsStashPath) }
+            }
+        }
+    }
+
+    stagesMap['Oracle Linux 9 tarball ARM'] = {
+        stage('Oracle Linux 9 tarball ARM') {
+            if (!shouldRun('Oracle Linux 9 tarball ARM')) {
+                echo 'Skipped: not in BUILD_STAGES filter'
+                return
+            }
+            node(cloud == 'Hetzner' ? 'docker-aarch64' : 'docker-32gb-aarch64') {
+                cleanUpWS()
+                installCli()
+                unstash 'properties'
+                popArtifactFolder(cloud, 'source_tarball/', awsStashPath)
+                if (fipsMode == 'YES') {
+                    buildStage('oraclelinux:9', '--build_tarball=1 --enable_fipsmode=1')
+                } else {
+                    buildStage('oraclelinux:9', '--build_tarball=1')
                 }
                 if (experimentalMode == 'NO') { pushArtifactFolder(cloud, 'tarball/', awsStashPath) }
             }
@@ -588,23 +591,23 @@ def call(Map args) {
         }
     }
 
-    stagesMap['Ubuntu Jammy(22.04) ZenFS tarball'] = {
-        stage('Ubuntu Jammy(22.04) ZenFS tarball') {
-            if (!shouldRun('Ubuntu Jammy(22.04) ZenFS tarball')) {
+    stagesMap['Ubuntu Jammy(22.04) tarball ARM'] = {
+        stage('Ubuntu Jammy(22.04) tarball ARM') {
+            if (!shouldRun('Ubuntu Jammy(22.04) tarball ARM')) {
                 echo 'Skipped: not in BUILD_STAGES filter'
                 return
             }
-            node(cloud == 'Hetzner' ? 'docker-x64' : 'docker-32gb') {
+            node(cloud == 'Hetzner' ? 'docker-aarch64' : 'docker-32gb-aarch64') {
                 cleanUpWS()
                 installCli()
                 unstash 'properties'
                 popArtifactFolder(cloud, 'source_tarball/', awsStashPath)
                 if (fipsMode == 'YES') {
-                    echo 'The step is skipped'
+                    buildStage('ubuntu:jammy', '--build_tarball=1 --enable_fipsmode=1')
                 } else {
-                    buildStage('ubuntu:jammy', '--build_tarball=1 --with_zenfs=1')
-                    if (experimentalMode == 'NO') { pushArtifactFolder(cloud, 'tarball/', awsStashPath) }
+                    buildStage('ubuntu:jammy', '--build_tarball=1')
                 }
+                if (experimentalMode == 'NO') { pushArtifactFolder(cloud, 'tarball/', awsStashPath) }
             }
         }
     }
