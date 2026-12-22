@@ -2,7 +2,8 @@ import groovy.transform.Field
 import org.jenkinsci.plugins.pipeline.modeldefinition.Utils
 
 @Field String gitNamespace = 'percona'
-@Field String slackChannel = '#cloud-dev-ci'
+@Field String slackChannel = '#cloud-security-builds'
+@Field String slackReviewers = '<!subteam^S0BMRS62UPK|@kubescrew-qa> <!subteam^S08R5PPDQ74|@kubescrew-dev>'
 @Field Map libraries = [:]
 
 @Field List securityBuildStages = [
@@ -11,7 +12,6 @@ import org.jenkinsci.plugins.pipeline.modeldefinition.Utils
     'Trivy Scan',
     'Fix Vulnerabilities',
     'Build',
-    'Trivy Verify',
     'Create Pull Request',
     'Wait for Merge',
     'Checkout Merged Commit',
@@ -612,6 +612,7 @@ String createPullRequest(Map context) {
 void waitForMerge(Map context, String vulnerabilitySummary, String prUrl) {
     def message = [
         ':warning: *Security build awaiting PR merge*',
+        "${slackReviewers} please review the security pull request",
         '',
         "*Repository*: `${context.REPO_PATH}`",
         "*Branch*: `${context.SECURITY_BRANCH}`",
@@ -914,14 +915,6 @@ void runRepositoryPipeline(Map repository, Map execution) {
 
         trackedStage(execution, 'Build') {
             buildImage(context)
-        }
-
-        trackedStage(execution, 'Trivy Verify') {
-            echo "Verifying BUILD image: ${context.BUILD_IMAGE}"
-
-            libraries.tools.trivyVerifyImage(
-                context.BUILD_IMAGE
-            )
         }
 
         trackedStage(execution, 'Create Pull Request') {

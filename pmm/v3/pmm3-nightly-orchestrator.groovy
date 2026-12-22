@@ -3,6 +3,11 @@ library changelog: false, identifier: 'lib@master', retriever: modernSCM([
     remote: 'https://github.com/Percona-Lab/jenkins-pipelines.git'
 ]) _
 
+library changelog: false, identifier: 'v3lib@master', retriever: modernSCM(
+  scm: [$class: 'GitSCMSource', remote: 'https://github.com/Percona-Lab/jenkins-pipelines.git'],
+  libraryPath: 'pmm/v3/'
+)
+
 import groovy.json.JsonBuilder
 
 properties([
@@ -23,6 +28,11 @@ properties([
             defaultValue: 'main',
             description: 'Tag/Branch for the pmm-qa repository',
             name: 'PMM_QA_GIT_BRANCH',
+            trim: true),
+        string(
+            defaultValue: 'auto',
+            description: 'percona-helm-charts branch for the helm and HA lanes. auto: pmm-<version under test>, else the newest older pmm-X.Y.Z not yet merged into main, else main',
+            name: 'HELM_CHART_BRANCH',
             trim: true),
         string(
             defaultValue: 'latest',
@@ -61,6 +71,15 @@ properties([
             defaultValue: true,
             description: 'Also dispatch the pmm-qa nightly-test-suite workflow',
             name: 'RUN_GH_NIGHTLY_SUITE'),
+        booleanParam(
+            defaultValue: false,
+            description: 'Set by pmm3-release-candidate for an RC of the release: tell the release Routine about it',
+            name: 'NOTIFY_RELEASE_ROUTINE'),
+        string(
+            defaultValue: '',
+            description: 'The pmm3-release-candidate build under test, set with NOTIFY_RELEASE_ROUTINE',
+            name: 'RC_BUILD_URL',
+            trim: true),
     ]),
 ])
 
@@ -192,11 +211,9 @@ def nightlyGha(String name, String serverImage, String amiId, Map cfg = [:]) {
         AMI_ID            : amiId,
         CLIENT_VERSION    : params.CLIENT_VERSION,
         SERVER_ARCH       : 'amd64',
-        ADMIN_PASSWORD    : 'pmm3admin!',
-        HELM_CHART_BRANCH : 'main',
+        ADMIN_PASSWORD    : 'PMM3testuser!',
         OPENSHIFT_VERSION : 'latest',
         K8S_VERSION       : '1.34',
-        PTS_CONFIDENCE    : '100',
     ]
     def jobParams = (defaults + cfg).collect { k, v -> string(name: k, value: v.toString()) }
     jobParams << booleanParam(name: 'USE_ONDEMAND', value: params.USE_ONDEMAND)
@@ -235,11 +252,14 @@ timestamps {
     def serverImage = params.DOCKER_VERSION.trim()
     def imageTag = serverImage.split(':')[1]
     def isRc = imageTag.contains('-rc')
+    // A branch run of pmm-qa is someone's experiment, never the release's evidence.
+    def notifyRelease = isRc && params.NOTIFY_RELEASE_ROUTINE && params.PMM_QA_GIT_BRANCH == 'main'
     def version = imageTag.split('-rc')[0]
     def installRepo = isRc ? 'testing' : 'experimental'
     def amiId = params.AMI_ID
     def compatVersions = pmmVersion('v3')[-5..-1]
     def latestDevVersion
+    def helmChartBranch
 
     stage('Plan') {
         // The one shell in this job, and the only executor it ever takes.
@@ -254,16 +274,18 @@ timestamps {
                 }
                 latestDevVersion = sh(
                     returnStdout: true,
-                    script: 'curl -fsSL https://raw.githubusercontent.com/Percona-Lab/pmm-submodules/v3/VERSION'
+                    script: 'curl -fsSL https://raw.githubusercontent.com/Percona-Lab/pmm-submodules/main/VERSION'
                 ).trim()
+                helmChartBranch = resolveHelmChartBranch(params.HELM_CHART_BRANCH, isRc ? version : latestDevVersion)
             } finally {
                 deleteDir()
             }
         }
-        currentBuild.description = "server=${serverImage} client=${params.CLIENT_VERSION}"
+        currentBuild.description = "server=${serverImage} client=${params.CLIENT_VERSION} charts=${helmChartBranch}"
         echo """Nightly release readiness
   server image    : ${serverImage}
   client          : ${params.CLIENT_VERSION}
+  helm charts     : ${helmChartBranch}
   AMI             : ${amiId ?: 'none -- pmm3-ami produced no AMI, its lane will fail'}
   compat clients  : ${compatVersions.join(', ')}
   dev version     : ${latestDevVersion}
@@ -277,8 +299,8 @@ timestamps {
     branches['nightly / docker'] = nightlyGha('nightly / docker', serverImage, amiId)
     branches['nightly / docker arm64'] = nightlyGha('nightly / docker arm64', serverImage, amiId, [SERVER_ARCH: 'arm64'])
     branches['nightly / ami'] = nightlyGha('nightly / ami', serverImage, amiId, [SERVER_TYPE: 'ami'])
-    branches['nightly / helm'] = nightlyGha('nightly / helm', serverImage, amiId, [SERVER_TYPE: 'helm', ADMIN_PASSWORD: 'admin1'])
-    branches['nightly / ha'] = nightlyGha('nightly / ha', serverImage, amiId, [SERVER_TYPE: 'ha', ADMIN_PASSWORD: 'admin1'])
+    branches['nightly / helm'] = nightlyGha('nightly / helm', serverImage, amiId, [SERVER_TYPE: 'helm', ADMIN_PASSWORD: 'admin1', HELM_CHART_BRANCH: helmChartBranch])
+    branches['nightly / ha'] = nightlyGha('nightly / ha', serverImage, amiId, [SERVER_TYPE: 'ha', ADMIN_PASSWORD: 'admin1', HELM_CHART_BRANCH: helmChartBranch])
 
     compatVersions.each { ver ->
         def name = "compat / client ${ver}"
@@ -307,7 +329,7 @@ timestamps {
     }
 
     // The runner asserts the upgraded server reports PMM_SERVER_LATEST. An RC image
-    // carries its release version, while v3/VERSION has already moved to the next one.
+    // carries its release version, while pmm-submodules main/VERSION has already moved to the next one.
     amiUpgradeBranches(branches, serverImage, isRc ? version : latestDevVersion)
 
     branches['nightly / gssapi'] = suite('nightly / gssapi', 'pmm3-ui-tests-nightly-gssapi', [
@@ -316,7 +338,7 @@ timestamps {
         string(name: 'DOCKER_VERSION',    value: serverImage),
         string(name: 'CLIENT_VERSION',    value: 'https://s3.us-east-2.amazonaws.com/pmm-build-cache/PR-BUILDS/pmm-client/pmm-client-dynamic-ol9-latest.tar.gz'),
         string(name: 'ENABLE_PULL_MODE',  value: 'no'),
-        string(name: 'ADMIN_PASSWORD',    value: 'pmm3admin!'),
+        string(name: 'ADMIN_PASSWORD',    value: 'PMM3testuser!'),
         string(name: 'PSMDB_VERSION',     value: '8.0'),
         string(name: 'MODB_VERSION',      value: '8.0'),
         booleanParam(name: 'USE_ONDEMAND', value: params.USE_ONDEMAND),
@@ -324,7 +346,7 @@ timestamps {
 
     branches['openshift'] = suite('openshift', 'openshift-helm-tests', [
         string(name: 'PMM_QA_GIT_BRANCH', value: params.PMM_QA_GIT_BRANCH),
-        string(name: 'PMM_CHART_BRANCH',  value: 'latest'),
+        string(name: 'PMM_CHART_BRANCH',  value: helmChartBranch),
         string(name: 'IMAGE_REPO',        value: serverImage.split(':')[0]),
         string(name: 'IMAGE_TAG',         value: serverImage.split(':')[1]),
         string(name: 'OPENSHIFT_VERSION', value: 'latest'),
@@ -335,12 +357,26 @@ timestamps {
         string(name: 'PMM_QA_GIT_BRANCH', value: params.PMM_QA_GIT_BRANCH),
         string(name: 'DOCKER_VERSION',    value: serverImage),
         string(name: 'CLIENT_VERSION',    value: params.CLIENT_VERSION),
+        string(name: 'HELM_CHART_BRANCH', value: helmChartBranch),
     ])
 
     branches['ha backup-restore'] = suite('ha backup-restore', 'pmm3-ha-backup-restore-tests', [
         string(name: 'PMM_QA_GIT_BRANCH', value: params.PMM_QA_GIT_BRANCH),
         string(name: 'DOCKER_VERSION',    value: serverImage),
         string(name: 'CLIENT_VERSION',    value: params.CLIENT_VERSION),
+        string(name: 'HELM_CHART_BRANCH', value: helmChartBranch),
+    ])
+
+    // The newest released PMM HA, installed from the published chart, upgraded to the
+    // image under test and the charts of helmChartBranch. The ha lane already runs
+    // @pmm-ha on a fresh install, so HA_TAGS is empty here.
+    branches['ha upgrade'] = suite('ha upgrade', 'pmm3-ha-upgrade-tests', [
+        string(name: 'PMM_QA_GIT_BRANCH', value: params.PMM_QA_GIT_BRANCH),
+        string(name: 'DOCKER_VERSION',    value: serverImage),
+        string(name: 'HELM_CHART_BRANCH', value: helmChartBranch),
+        string(name: 'HA_TAGS',           value: ''),
+        booleanParam(name: 'RUN_UPGRADE',  value: true),
+        booleanParam(name: 'USE_ONDEMAND', value: params.USE_ONDEMAND),
     ])
 
     if (params.RUN_GH_NIGHTLY_SUITE) {
@@ -359,6 +395,7 @@ timestamps {
                                 pmm_client_tarball_ol8   : params.PMM_CLIENT_TARBALL_OL8,
                                 pmm_client_tarball_ol9   : params.PMM_CLIENT_TARBALL_OL9,
                                 pmm_qa_branch            : params.PMM_QA_GIT_BRANCH,
+                                pmm_chart_branch         : helmChartBranch,
                                 pxc_version              : '8.0',
                                 pxc_glibc                : '2.35',
                                 pdpgsql_version          : '17',
@@ -463,7 +500,7 @@ timestamps {
             }
         }
 
-        currentBuild.description = "${serverImage} / client ${params.CLIENT_VERSION}" +
+        currentBuild.description = "${serverImage} / client ${params.CLIENT_VERSION} / charts ${helmChartBranch}" +
             "  |  ${results.size() - totalBad - totalWarn} ok, ${totalBad} failed" +
             (totalWarn > 0 ? ", ${totalWarn} unstable" : '') +
             "  |  " + tally.join(' \u00b7 ')
@@ -499,7 +536,7 @@ timestamps {
                             # The Investigator is fired below for every red group; claim them so
                             # nobody starts a second investigation on the same group.
                             jq --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '{run_id, claims: [
-                                .jobs | map(select(.result == "failure" or .result == "cancelled") | .group) | unique[]
+                                .jobs | map(select(.result == "failure" or .result == "cancelled" or .result == "timed_out") | .group) | unique[]
                                 | {by: "Investigator routine", at: $at, suites: [.]}]}' report.json > claims.json
                             if [ "${PMM_QA_GIT_BRANCH}" = main ] && [ "$(jq '.claims | length' claims.json)" -gt 0 ]; then
                                 pmm-qa/nightly/ci/publish_report.sh claims.json
@@ -546,7 +583,10 @@ timestamps {
                               (isRc ? "\n\nThis is PMM ${version} RC testing. When every finding is published, post exactly this one line, " +
                                       "nothing else, with \"\${CLAUDE_PLUGIN_ROOT}/scripts/slack-bot.sh\" post '#qa-automation' -\n" +
                                       "  PMM ${version} RC investigation finished: <N> test bug, <N> setup bug, <N> product bug, " +
-                                      "<N> unstable. Report: ${reportUrl}" : ''),
+                                      "<N> unstable. Report: ${reportUrl}" : '') +
+                              (notifyRelease ? "\n\nThen hand the triage to the release: run /pmm-release:release-orchestrator " +
+                                      "with exactly this block:\n<routine-fire-payload>\nstage: rc-triaged\nversion: ${version}\n" +
+                                      "build: ${env.BUILD_URL}\nrc_build: ${params.RC_BUILD_URL}\n</routine-fire-payload>" : ''),
                     ]).toString()
                     withCredentials([
                         string(credentialsId: 'INVESTIGATOR_ROUTINE_ID', variable: 'ROUTINE_ID'),
@@ -571,6 +611,10 @@ timestamps {
                     deleteDir()
                 }
             }
+        }
+
+        if (notifyRelease) {
+            node(params.USE_ONDEMAND ? 'cli-ondemand' : 'cli') { fireReleaseRoutine('rc-tested', version, params.RC_BUILD_URL) }
         }
     }
 }

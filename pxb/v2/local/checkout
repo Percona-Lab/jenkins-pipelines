@@ -3,6 +3,7 @@
 #  possible vars:
 #      GIT_REPO
 #      BRANCH
+#      JNKPercona_token (for a private GIT_REPO)
 
 set -o errexit
 set -o xtrace
@@ -13,6 +14,10 @@ if [ ! -d "${ROOT_DIR}" ]; then
     BRANCH_CMD=""
     if [ -n "${BRANCH}" ]; then
         BRANCH_CMD="-b ${BRANCH}"
+    fi
+    # A private repository is cloned with the JNKPercona token
+    if [[ "${GIT_REPO}" =~ (post-eol|private|eol-dev) ]]; then
+        GIT_REPO=$(echo ${GIT_REPO} | sed -e "s|github|x-access-token:${JNKPercona_token}@github|")
     fi
     git clone --depth=1 ${BRANCH_CMD} "${GIT_REPO:-https://github.com/percona/percona-xtrabackup}" "${ROOT_DIR}"
 fi

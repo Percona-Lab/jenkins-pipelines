@@ -71,7 +71,7 @@ pipeline {
                 script {
                     libraries.dependencies.prepareNode(
                         libraries,
-                        '',
+                        'script',
                         'pxc',
                         'minikube'
                     )
@@ -96,7 +96,6 @@ pipeline {
                         release_versions      : 'source/e2e-tests/release_versions',
                         operator              : 'pxc',
                         platform              : 'minikube',
-                        platform_provider     : 'minikube',
                         platform_version      : platformVersion,
                         cluster_wide          : CLUSTER_WIDE,
                         pillar_version        : PILLAR_VERSION,
@@ -104,6 +103,7 @@ pipeline {
                         source_repo           : sourceRepo,
                         job_name              : JOB_NAME,
                         debug_tests           : DEBUG_TESTS,
+                        test_executor_type    : 'script',
                         default_operator_image: "${operatorImage}:${GIT_BRANCH}",
                         skip_kubeconfig       : true,
                         pre_test_sh           : 'sudo rm -rf /tmp/hostpath-provisioner/*',
@@ -111,7 +111,6 @@ pipeline {
                         numClusters           : numClusters,
                         kubeconfigPath        : '/tmp',
                         retries               : 1,
-                        jenkins_agent_label   : libraries.tools.jenkinsAgentLabel(params, 'docker-32gb', 'docker-x64'),
                         images: [
                             IMAGE_OPERATOR    : IMAGE_OPERATOR,
                             IMAGE_PXC         : IMAGE_PXC,
@@ -133,9 +132,26 @@ pipeline {
             }
         }
 
+        stage('Init Tests') {
+            steps {
+                script {
+                    libraries.tests.initTestRun(testVariables, [
+                        testList          : TEST_LIST,
+                        testSuite         : TEST_SUITE,
+                        ignorePreviousRun : IGNORE_PREVIOUS_RUN
+                    ])
+                }
+            }
+        }
+
         stage('Docker Build and Push') {
             steps {
                 script {
+                    if (!libraries.tests.hasPendingTests(testVariables)) {
+                        echo 'SKIP: no pending tests, the operator image is not needed.'
+                        return
+                    }
+
                     env.IMAGE_OPERATOR = testVariables.images.IMAGE_OPERATOR
                     libraries.tools.dockerBuildAndPush(
                         operatorImage: operatorImage,
@@ -145,22 +161,9 @@ pipeline {
             }
         }
 
-        stage('Init Tests') {
-            steps {
-                script {
-                    libraries.tests.initTestRun(testVariables, [
-                        testList          : TEST_LIST,
-                        testSuite         : TEST_SUITE,
-                        ignorePreviousRun : IGNORE_PREVIOUS_RUN,
-                        operator          : 'pxc'
-                    ])
-                }
-            }
-        }
-
         stage('Run Tests') {
             options {
-                timeout(time: 3, unit: 'HOURS')
+                timeout(time: 5, unit: 'HOURS')
             }
             steps {
                 script {

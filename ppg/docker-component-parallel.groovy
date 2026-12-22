@@ -38,7 +38,7 @@ pipeline {
         )
         string(
             defaultValue: '2.58.0',
-            description: 'TAG of the component, pgBackrest or pgBouncer, docker from perconalab/percona (hub.docker.com) to use. For example, 2.57.0.',
+            description: 'TAG of the component (pgBackRest, pgBouncer or pgAdmin 4) docker from perconalab/percona (hub.docker.com) to use. For example, 2.57.0.',
             name: 'DOCKER_COMPONENT_TAG'
         )
         string(
@@ -51,7 +51,8 @@ pipeline {
             description: 'Component to test',
             choices: [
                 'pgbackrest',
-                'pgbouncer'
+                'pgbouncer',
+                'pgadmin4'
             ]
         )
         string(

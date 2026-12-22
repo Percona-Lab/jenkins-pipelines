@@ -10,8 +10,8 @@ from urllib.parse import urljoin
 
 PMM_CLIENT = "2.44.1-1"
 PMM_SERVER = "2.44.1"
-PG_MAJOR_VERSIONS = ["14", "15", "16", "17", "18"]
-PG_COMMUNITY_MAJOR_VERSIONS = [*PG_MAJOR_VERSIONS, "19"]
+PG_MAJOR_VERSIONS = ["14", "15", "16", "17", "18", "19"]
+PG_COMMUNITY_MAJOR_VERSIONS = PG_MAJOR_VERSIONS
 
 MONTH_MAP = {
     "jan": 1,
@@ -328,6 +328,8 @@ def get_image_tasks(op):
             "backup": (D, "percona/percona-backup-mongodb", "2"),
             "logcollector": (D, "percona/fluentbit"),
             "pmm3": (D, "percona/pmm-client", "3"),
+            "search": (D, "percona/percona-search-mongodb"),
+            "clustersync": (D, "percona/percona-clustersync-mongodb"),
         },
         "pxc": {
             "8.4": (D, "percona/percona-xtradb-cluster", "8.4"),
@@ -343,11 +345,17 @@ def get_image_tasks(op):
             "pmm3": (D, "percona/pmm-client", "3"),
         },
         "pg": {
+            "19": (D, "percona/percona-distribution-postgresql", "19"),
             "18": (D, "percona/percona-distribution-postgresql", "18"),
             "17": (D, "percona/percona-distribution-postgresql", "17"),
             "16": (D, "percona/percona-distribution-postgresql", "16"),
             "15": (D, "percona/percona-distribution-postgresql", "15"),
             "14": (D, "percona/percona-distribution-postgresql", "14"),
+            "postgis19": (
+                D,
+                "percona/percona-distribution-postgresql-with-postgis",
+                "19",
+            ),
             "postgis18": (
                 D,
                 "percona/percona-distribution-postgresql-with-postgis",
@@ -407,6 +415,8 @@ def build_standard_image_lines(op, operator_version, versions, pmm3):
             ("PMM_CLIENT", "pmm-client", pmm3),
             ("PMM_SERVER", "pmm-server", pmm3),
             ("LOGCOLLECTOR", "fluentbit", versions.get("logcollector")),
+            ("SEARCH", "percona-search-mongodb", versions.get("search")),
+            ("CLUSTERSYNC", "percona-clustersync-mongodb", versions.get("clustersync")),
         ],
         "pxc": [
             ("OPERATOR", "percona-xtradb-cluster-operator", operator_version),

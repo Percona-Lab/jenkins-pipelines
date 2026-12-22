@@ -16,8 +16,8 @@ pipeline {
     }
     parameters {
         choice(
-            choices: ['pxb_80', 'pxb_innovation', 'pxb_84'],
-            description: 'Choose the product version to test: PXB8.0, PXB8.4 OR pxb_innovation',
+            choices: ['pxb_80', 'pxb_innovation', 'pxb_84', 'pxb_97'],
+            description: 'Choose the product version to test: PXB8.0, PXB8.4, PXB9.7 OR pxb_innovation',
             name: 'product_to_test'
         )
         choice(
@@ -43,6 +43,29 @@ pipeline {
             ],
             description: 'test upstream packages',
             name: 'upstream'
+        )
+        choice(
+            choices: [
+                'warn',
+                'enforce',
+                'off'
+            ],
+            description: 'PXB SBOM verification, passed through to pxb-package-testing-molecule',
+            name: 'SBOM_CHECK_MODE'
+        )
+        choice(
+            choices: [
+                'warn',
+                'enforce',
+                'off'
+            ],
+            description: 'SBOM vulnerability scanning, passed through to pxb-package-testing-molecule',
+            name: 'SBOM_VULN_MODE'
+        )
+        booleanParam(
+            defaultValue: true,
+            description: 'Run trivy and cyclonedx-cli on the target, passed through to pxb-package-testing-molecule',
+            name: 'SBOM_EXTERNAL_TOOLS'
         )
 
     }
@@ -95,6 +118,8 @@ void runpxbptjob(String scenario_to_test) {
             server = "ms-80"
         } else if (product_to_test == "pxb_84") {
             server = "ms-84"
+        } else if (product_to_test == "pxb_97") {
+            server = "ms-97"
         } else {
             echo "Not added support for this product version"
         }
@@ -105,6 +130,8 @@ void runpxbptjob(String scenario_to_test) {
             server = "ps-80"
         } else if (product_to_test == "pxb_84") {
             server = "ps-84"
+        } else if (product_to_test == "pxb_97") {
+            server = "ps-97"
         } else {
             echo "Not added support for this product version"
         }
@@ -118,7 +145,10 @@ void runpxbptjob(String scenario_to_test) {
             string(name: "git_repo", value: git_repo),
             string(name: "install_repo", value: params.install_repo),
             string(name: "product_to_test", value: params.product_to_test),
-            string(name: "TESTING_BRANCH", value: params.TESTING_BRANCH)
+            string(name: "TESTING_BRANCH", value: params.TESTING_BRANCH),
+            string(name: "SBOM_CHECK_MODE", value: params.SBOM_CHECK_MODE),
+            string(name: "SBOM_VULN_MODE", value: params.SBOM_VULN_MODE),
+            booleanParam(name: "SBOM_EXTERNAL_TOOLS", value: params.SBOM_EXTERNAL_TOOLS)
         ],
         propagate: true,
         wait: true

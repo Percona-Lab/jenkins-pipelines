@@ -22,10 +22,6 @@ pipeline {
             choices: '1\n0\n1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n15\n16',
             description: 'Stop the instance after, days ("0" value disables autostop and recreates instance in case of AWS failure)',
             name: 'DAYS')
-        choice(
-            choices: ['false', 'true'],
-            description: 'Enable to setup Docker-compose for remote instances',
-            name: 'AMI_UPGRADE_TESTING_INSTANCE')
         string(
             defaultValue: 'main',
             description: 'Tag/Branch for pmm-qa repository',
@@ -238,28 +234,6 @@ pipeline {
                 }
                 archiveArtifacts 'PUBLIC_IP'
                 archiveArtifacts 'INSTANCE_ID'
-            }
-        }
-        stage('Setup DBs for Remote Verification') {
-            when {
-                expression { env.AMI_UPGRADE_TESTING_INSTANCE.toBoolean() }
-            }
-            steps {
-                withCredentials([sshUserPrivateKey(credentialsId: 'aws-jenkins-admin', keyFileVariable: 'KEY_PATH', passphraseVariable: '', usernameVariable: 'USER')]) {
-                    sh '''
-                        ssh -i "${KEY_PATH}" -o ConnectTimeout=1 -o StrictHostKeyChecking=no admin@${PUBLIC_IP} "
-                            sudo rm -rf pmm-qa
-                            sudo git clone --depth 1 --single-branch --branch ${PMM_QA_GIT_BRANCH} https://github.com/percona/pmm-qa.git
-                            cd pmm-qa/codeceptjs-e2e
-                            docker compose up -d mysql
-                            docker compose up -d mongo
-                            docker compose up -d postgres
-                            docker compose up -d proxysql
-                            sleep 30
-                            sudo bash -x testdata/db_setup.sh
-                        "
-                    '''
-                }
             }
         }
     }
