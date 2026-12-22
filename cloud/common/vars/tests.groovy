@@ -63,6 +63,13 @@ String imageTag(String image) {
     return parts.size() > 1 ? parts[-1] : ''
 }
 
+// autoConfig.version in PS e2e tests must be <major>.<minor>.<patch>. Release images
+// carry it at the start of the tag (8.4.11-11.1 -> 8.4.11); main images do not.
+String getMysqlAutoconfigVersion(String imageMysql) {
+    def matcher = imageTag(imageMysql) =~ /^(\d+\.\d+\.\d+)/
+    return matcher ? matcher[0][1] : ''
+}
+
 String getDbTag(Map testVariables) {
     def dbImage = [
         testVariables.images?.IMAGE_MONGOD,
@@ -390,6 +397,10 @@ Map prepareVersions(Map testVariables) {
 
     if (!testVariables.db_tag) {
         testVariables.db_tag = getDbTag(testVariables)
+    }
+
+    if (testVariables.operator == 'ps') {
+        testVariables.mysql_autoconfig_version = getMysqlAutoconfigVersion(testVariables.images?.IMAGE_MYSQL)
     }
 
     testVariables.git_short_commit = sh(
@@ -752,6 +763,11 @@ String getExportedVariablesForTests(Map testVariables, String clusterSuffix) {
 
     testVariables.images.each { imageName, imageValue ->
         exports << "export ${imageName}='${imageValue ?: ''}'"
+    }
+
+    // Unset keeps the e2e default from vars.sh.
+    if (testVariables.mysql_autoconfig_version) {
+        exports << "export MYSQL_AUTOCONFIG_VERSION='${testVariables.mysql_autoconfig_version}'"
     }
 
     if (testVariables.images.IMAGE_POSTGRESQL) {
