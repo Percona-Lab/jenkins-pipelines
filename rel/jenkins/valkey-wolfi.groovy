@@ -226,7 +226,10 @@ pipeline {
                     // gone from the new perconalab images (grype and trivy, every severity) before anyone is asked to approve
                     when { expression { !params.RELOCK && !params.AUTO_RELOCK && params.GIT_BRANCH.startsWith('refs/tags/relock-') } }
                     steps {
-                        sh 'jenkins/scripts/verify-relock.sh perconalab "$SERIES"'
+                        withCredentials([usernamePassword(credentialsId: env.DOCKER_HUB_CREDENTIALS,
+                                usernameVariable: 'DOCKER_USER', passwordVariable: 'DOCKER_PASS')]) {
+                            sh 'jenkins/scripts/verify-relock.sh perconalab "$SERIES"'
+                        }
                     }
                 }
             }
