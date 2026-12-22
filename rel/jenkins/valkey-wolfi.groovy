@@ -54,7 +54,7 @@ pipeline {
             name: 'CLOUD'
         )
         string(
-            defaultValue: 'https://github.com/EvgeniyPatlan/percona-valkey-wolfi.git',
+            defaultValue: 'https://github.com/Percona-Lab/percona-valkey-wolfi.git',
             description: 'percona-valkey-wolfi repository',
             name: 'GIT_REPO'
         )
@@ -91,7 +91,7 @@ pipeline {
         )
         booleanParam(
             defaultValue: false,
-            description: 'Started by the CVE watch: re-resolve the lock files; when they changed, push them as a branch and tag, open a PR and queue a release build of the tag (needs valkey-wolfi-github-token)',
+            description: 'Started by the CVE watch: re-resolve the lock files; when they changed, push them as a branch and tag, open a PR and queue a release build of the tag (needs GITHUB_API_TOKEN)',
             name: 'AUTO_RELOCK'
         )
         string(
@@ -163,7 +163,7 @@ pipeline {
                 stage('Relock PR and release build') {
                     when { expression { params.AUTO_RELOCK } }
                     steps {
-                        withCredentials([string(credentialsId: 'valkey-wolfi-github-token', variable: 'GITHUB_TOKEN')]) {
+                        withCredentials([string(credentialsId: 'GITHUB_API_TOKEN', variable: 'GITHUB_TOKEN')]) {
                             script {
                                 // the last line of stdout: the tag pushed, or "unchanged"
                                 env.RELOCK_TAG = sh(script: 'jenkins/scripts/relock-pr.sh push "$SERIES"',
