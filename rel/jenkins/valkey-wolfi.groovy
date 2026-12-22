@@ -16,6 +16,7 @@ library changelog: false, identifier: 'lib@hetzner', retriever: modernSCM([
 // AUTO_RELOCK (started by hetzner-valkey-wolfi-cve-watch when a published image has a finding with a fixed Wolfi
 // package): re-resolves the lock files; when they changed, jenkins/scripts/relock-pr.sh pushes them as branch
 // auto/relock-<series>-<stamp> plus tag relock-<series>-<stamp>, opens a PR, and a release build of that tag is queued.
+// That build also runs jenkins/scripts/verify-relock.sh before the approval: no finding a relock removes may be left.
 // The repo's jenkins/README.md describes the keys and credentials. Parameters reach the shell steps as environment
 // variables, never interpolated into the script text.
 
@@ -218,6 +219,14 @@ pipeline {
                             // TRIVY_SEVERITY reaches the script as the job parameter
                             sh 'jenkins/scripts/scan-published.sh "out/$SERIES/results/published-perconalab.tsv"'
                         }
+                    }
+                }
+                stage('Verify the relock fix') {
+                    // a release build of a relock-* tag (queued by AUTO_RELOCK): the findings the relock was for must be
+                    // gone from the new perconalab images (grype and trivy, every severity) before anyone is asked to approve
+                    when { expression { !params.RELOCK && !params.AUTO_RELOCK && params.GIT_BRANCH.startsWith('refs/tags/relock-') } }
+                    steps {
+                        sh 'jenkins/scripts/verify-relock.sh perconalab "$SERIES"'
                     }
                 }
             }
