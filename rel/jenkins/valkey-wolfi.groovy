@@ -91,8 +91,13 @@ pipeline {
         )
         booleanParam(
             defaultValue: false,
-            description: 'Started by the CVE watch: re-resolve the lock files; when they changed, push them as a branch and tag, open a PR and queue a release build of the tag (needs GITHUB_API_TOKEN)',
+            description: 'Started by the CVE watch: re-resolve the lock files; when they changed, push them as the signed artifact perconalab/valkey:relock-<series>-<stamp>-locks (the GitHub Action relock-pr.yaml opens the PR) and queue a release build of it',
             name: 'AUTO_RELOCK'
+        )
+        string(
+            defaultValue: '',
+            description: 'Set by AUTO_RELOCK: release the lock files of this artifact (perconalab/valkey:relock-...-locks@sha256:...) on GIT_BRANCH, its base commit; empty for a normal release',
+            name: 'RELOCK_ARTIFACT'
         )
         string(
             defaultValue: '100',
@@ -130,7 +135,16 @@ pipeline {
                             userRemoteConfigs: [[url: params.GIT_REPO]],
                             extensions: [[$class: 'CloneOption', shallow: false, noTags: false]]])
                         script {
-                            // the promotion checks out this exact commit, on another agent
+                            // the promotion checks out this commit, on another agent: with RELOCK_ARTIFACT the base, as
+                            // the relock commit may not be on GitHub yet (only lock files differ, the scripts are the same)
+                            env.CHECKOUT_COMMIT = sh(script: 'git rev-parse HEAD', returnStdout: true).trim()
+                            if (params.RELOCK_ARTIFACT?.trim()) {
+                                if (params.RELOCK || params.AUTO_RELOCK) {
+                                    error('RELOCK_ARTIFACT is for a release build: not with RELOCK or AUTO_RELOCK')
+                                }
+                                // pulls the artifact, verifies its signature and every file, checks out the relock commit
+                                sh 'jenkins/scripts/relock-handoff.sh apply "$RELOCK_ARTIFACT"'
+                            }
                             env.BUILD_COMMIT = sh(script: 'git rev-parse HEAD', returnStdout: true).trim()
                         }
                         sh 'git log -1 --format="%H %s"'
@@ -160,32 +174,37 @@ pipeline {
                         archiveArtifacts artifacts: "series/${params.SERIES}/images/*.lock.json", fingerprint: true
                     }
                 }
-                stage('Relock PR and release build') {
+                stage('Relock hand-off and release build') {
                     when { expression { params.AUTO_RELOCK } }
                     steps {
-                        withCredentials([string(credentialsId: 'GITHUB_API_TOKEN', variable: 'GITHUB_TOKEN')]) {
+                        // no GitHub credentials: the lock files go as a signed artifact in perconalab, the GitHub
+                        // Action relock-pr.yaml turns it into a PR
+                        withCredentials([usernamePassword(credentialsId: env.DOCKER_HUB_CREDENTIALS,
+                                usernameVariable: 'DOCKER_USER', passwordVariable: 'DOCKER_PASS'),
+                                string(credentialsId: 'valkey-wolfi-cosign-password', variable: 'COSIGN_PASSWORD')]) {
                             script {
-                                // the last line of stdout: the tag pushed, or "unchanged"
-                                env.RELOCK_TAG = sh(script: 'jenkins/scripts/relock-pr.sh push "$SERIES"',
+                                // the last line of stdout: the artifact pushed (ref@digest), or "unchanged"
+                                env.RELOCK_REF = sh(script: 'jenkins/scripts/relock-handoff.sh create "$SERIES"',
                                     returnStdout: true).trim().readLines().last()
                             }
                         }
                         script {
-                            if (env.RELOCK_TAG == 'unchanged') {
+                            if (env.RELOCK_REF == 'unchanged') {
                                 currentBuild.description = "${params.SERIES}: relock changed no package version"
                             } else {
-                                currentBuild.description = "${params.SERIES}: ${env.RELOCK_TAG}"
+                                currentBuild.description = "${params.SERIES}: ${env.RELOCK_REF.tokenize('/').last()}"
                                 // queued: this job runs one build at a time, the release starts when this one ends
                                 build job: env.JOB_NAME, wait: false, parameters: [
                                     string(name: 'CLOUD', value: params.CLOUD),
                                     string(name: 'GIT_REPO', value: params.GIT_REPO),
-                                    string(name: 'GIT_BRANCH', value: "refs/tags/${env.RELOCK_TAG}"),
+                                    string(name: 'GIT_BRANCH', value: env.BUILD_COMMIT),
                                     string(name: 'SERIES', value: params.SERIES),
                                     string(name: 'TRIVY_SEVERITY', value: params.TRIVY_SEVERITY),
                                     string(name: 'APPROVERS', value: params.APPROVERS),
                                     string(name: 'APPROVAL_HOURS', value: params.APPROVAL_HOURS),
                                     booleanParam(name: 'RELOCK', value: false),
                                     booleanParam(name: 'AUTO_RELOCK', value: false),
+                                    string(name: 'RELOCK_ARTIFACT', value: env.RELOCK_REF),
                                     string(name: 'MIN_GB', value: params.MIN_GB)
                                 ]
                             }
@@ -222,9 +241,9 @@ pipeline {
                     }
                 }
                 stage('Verify the relock fix') {
-                    // a release build of a relock-* tag (queued by AUTO_RELOCK): the findings the relock was for must be
+                    // a release build of a relock artifact (queued by AUTO_RELOCK): the findings the relock was for must be
                     // gone from the new perconalab images (grype and trivy, every severity) before anyone is asked to approve
-                    when { expression { !params.RELOCK && !params.AUTO_RELOCK && params.GIT_BRANCH.startsWith('refs/tags/relock-') } }
+                    when { expression { !params.RELOCK && !params.AUTO_RELOCK && params.RELOCK_ARTIFACT?.trim() } }
                     steps {
                         withCredentials([usernamePassword(credentialsId: env.DOCKER_HUB_CREDENTIALS,
                                 usernameVariable: 'DOCKER_USER', passwordVariable: 'DOCKER_PASS')]) {
@@ -275,7 +294,7 @@ pipeline {
             steps {
                 cleanUpWS()
                 installHostTools()
-                checkout([$class: 'GitSCM', branches: [[name: env.BUILD_COMMIT]],
+                checkout([$class: 'GitSCM', branches: [[name: env.CHECKOUT_COMMIT]],
                     userRemoteConfigs: [[url: params.GIT_REPO]]])
                 unstash 'published'
                 withCredentials([usernamePassword(credentialsId: env.DOCKER_HUB_CREDENTIALS,
@@ -298,8 +317,8 @@ pipeline {
         success {
             slackNotify("#releases-ci", "#00FF00",
                 "[${JOB_NAME}]: Valkey Wolfi ${params.SERIES} " +
-                (params.AUTO_RELOCK ? (env.RELOCK_TAG == 'unchanged' ? 'relock changed no package version, nothing to rebuild' :
-                    "lock files re-resolved, release build of ${env.RELOCK_TAG} queued") :
+                (params.AUTO_RELOCK ? (env.RELOCK_REF == 'unchanged' ? 'relock changed no package version, nothing to rebuild' :
+                    "lock files re-resolved and handed over as ${env.RELOCK_REF}, release build queued (the PR comes from the GitHub Action relock-pr.yaml)") :
                  params.RELOCK ? 'lock files re-resolved' : "released to percona (approved by ${env.APPROVED_BY})") +
                 " - [${BUILD_URL}]")
         }
