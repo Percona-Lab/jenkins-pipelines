@@ -183,10 +183,22 @@ def runMoleculeAction(String action, String product_to_test, String scenario, St
                         } else{
                             echo "Not setting the secret variables for molecule use as EOL not selected"
                         }
+                    }else if ("${product_to_test}" == "pxc80" && "${params.EOL}" == "yes"){
+                        sh """
+                            echo 'eol: "yes"' >> "${WORKSPACE}/${product_to_test}/${params.node_to_test}/min_upgrade/envfile"
+                        """
+
+                        echo "Setting the variables for molecule use"
+                        withCredentials([usernamePassword(credentialsId: 'PS_PRIVATE_REPO_ACCESS', passwordVariable: 'PASSWORD', usernameVariable: 'USERNAME')]){
+                            sh """
+                                echo 'USERNAME: "${USERNAME}"' >> "${WORKSPACE}/${product_to_test}/${params.node_to_test}/min_upgrade/envfile"
+                                echo 'PASSWORD: "${PASSWORD}"' >> "${WORKSPACE}/${product_to_test}/${params.node_to_test}/min_upgrade/envfile"
+                            """
+                        }
                     }else{
                         echo "Product is not pxc57 so skipping value assignment to it"
                     }
-                    
+
                 }else{
                     echo "Not setting up VARS as in create or destroy stage"
                 }

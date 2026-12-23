@@ -12,16 +12,17 @@ def checkoutIfBranchExists(String repoUrl, String branch, String targetDir) {
     ) == 0
 
     if (exists) {
-        checkout([
-            $class: 'GitSCM',
-            branches: [[name: "*/${branch}"]],
-            extensions: [
-                [$class: 'CleanBeforeCheckout'],
-                [$class: 'CloneOption', depth: 1, noTags: true, shallow: true],
-                [$class: 'RelativeTargetDirectory', relativeTargetDir: targetDir]
-            ],
-            userRemoteConfigs: [[url: repoUrl]]
-        ])
+        dir(targetDir) {
+            checkout([
+                $class: 'GitSCM',
+                branches: [[name: "*/${branch}"]],
+                extensions: [
+                    [$class: 'CleanBeforeCheckout'],
+                    [$class: 'CloneOption', depth: 1, noTags: true, shallow: true]
+                ],
+                userRemoteConfigs: [[url: repoUrl]]
+            ])
+        }
     } else {
         echo "Branch '${branch}' does not exist in ${repoUrl}; its check will be skipped"
         sh "mkdir -p '${targetDir}'"
@@ -32,7 +33,11 @@ def formatSlackSummary(String report) {
     def groups = [
         'Helm / Operator': [],
         'Version Service': [],
-        'Docker Hub': []
+        'Docker Hub': [],
+        'OperatorHub': [],
+        'GitHub Releases': [],
+        'Git Tags': [],
+        'Documentation': []
     ]
     def icons = [
         'OK': ':white_check_mark:',
@@ -53,10 +58,25 @@ def formatSlackSummary(String report) {
         if (label.startsWith('Version Service')) {
             group = 'Version Service'
             shortLabel = label.replace('Version Service ', '')
+        } else if (label.startsWith('Operator Images')) {
+            group = 'Docker Hub'
+            shortLabel = label.replace('Operator Images ', 'operator ')
         } else if (label.startsWith('Bundle Images')) {
             group = 'Docker Hub'
-            shortLabel = label.replace('Bundle Images ', '')
-        } else if (['CRDs', 'Images', 'README', 'RBAC', 'Deployment'].any { label.startsWith(it) }) {
+            shortLabel = label.replace('Bundle Images ', 'bundle ')
+        } else if (label.startsWith('OperatorHub')) {
+            group = 'OperatorHub'
+            shortLabel = label.replace('OperatorHub ', '')
+        } else if (label.startsWith('GitHub Release')) {
+            group = 'GitHub Releases'
+            shortLabel = label.replace('GitHub Release ', '')
+        } else if (label.startsWith('Git Tag')) {
+            group = 'Git Tags'
+            shortLabel = label.replace('Git Tag ', '')
+        } else if (label.startsWith('Documentation')) {
+            group = 'Documentation'
+            shortLabel = label.replace('Documentation ', '')
+        } else if (['CRDs', 'Charts', 'Images', 'README', 'RBAC', 'Deployment'].any { label.startsWith(it) }) {
             group = 'Helm / Operator'
             shortLabel = label.tokenize(' ')[0]
         }
@@ -92,23 +112,20 @@ pipeline {
             defaultValue: '',
             description: 'Version being released (for example, 1.20.0)'
         )
+        choice(
+            name: 'STAGE',
+            choices: ['pre', 'post'],
+            description: 'Release stage to verify (pre or post)'
+        )
     }
 
     options {
         buildDiscarder(logRotator(numToKeepStr: '10'))
-        timestamps()
         timeout(time: 10, unit: 'MINUTES')
         skipDefaultCheckout()
     }
 
     stages {
-        stage('Checkout Pipeline Repository') {
-            steps {
-                deleteDir()
-                checkout scm
-            }
-        }
-
         stage('Validate Parameters') {
             steps {
                 script {
@@ -117,33 +134,46 @@ pipeline {
                     }
 
                     env.ABBREV = operatorMap[params.OPERATOR]
-                    env.OPERATOR_REPO_URL = "https://github.com/percona/${params.OPERATOR}.git"
-                    env.HELM_REPO_URL = 'https://github.com/percona/percona-helm-charts.git'
-                    env.VS_REPO_URL = 'https://github.com/Percona-Lab/percona-version-service.git'
-                    env.OPERATOR_BRANCH = "release-${params.VERSION}"
-                    env.HELM_BRANCH = "release-${env.ABBREV}-${params.VERSION}"
-                    env.VS_BRANCH_NONPROD = "release-${env.ABBREV}-${params.VERSION}"
-                    env.VS_BRANCH_PROD = "release-${env.ABBREV}-${params.VERSION}-prod"
+                    currentBuild.displayName = "#${env.BUILD_NUMBER} ${env.ABBREV} v${params.VERSION} (${params.STAGE})"
+                    echo "Stage: ${params.STAGE}"
 
-                    echo "Operator branch: ${env.OPERATOR_BRANCH}"
-                    echo "Helm branch: ${env.HELM_BRANCH}"
-                    echo "Version Service branches: ${env.VS_BRANCH_NONPROD}, ${env.VS_BRANCH_PROD}"
+                    if (params.STAGE == 'pre') {
+                        env.OPERATOR_REPO_URL = "https://github.com/percona/${params.OPERATOR}.git"
+                        env.HELM_REPO_URL = 'https://github.com/percona/percona-helm-charts.git'
+                        env.VS_REPO_URL = 'https://github.com/Percona-Lab/percona-version-service.git'
+                        env.OPERATOR_BRANCH = "release-${params.VERSION}"
+                        env.HELM_BRANCH = "release-${env.ABBREV}-${params.VERSION}"
+                        env.VS_BRANCH_NONPROD = "release-${env.ABBREV}-${params.VERSION}"
+                        env.VS_BRANCH_PROD = "release-${env.ABBREV}-${params.VERSION}-prod"
+
+                        echo "Operator branch: ${env.OPERATOR_BRANCH}"
+                        echo "Helm branch: ${env.HELM_BRANCH}"
+                        echo "Version Service branches: ${env.VS_BRANCH_NONPROD}, ${env.VS_BRANCH_PROD}"
+                    }
                 }
+            }
+        }
+
+        stage('Checkout Pipeline Repository') {
+            steps {
+                deleteDir()
+                checkout scm
             }
         }
 
         stage('Install Dependencies') {
             steps {
                 sh '''
+                    set -eu
                     export PATH="$HOME/.local/bin:$PATH"
                     mkdir -p "$HOME/.local/bin"
 
                     if ! command -v uv >/dev/null 2>&1; then
-                        curl -LsSf https://astral.sh/uv/install.sh | sh
+                        curl -LsSf --retry 3 https://astral.sh/uv/install.sh | sh
                     fi
 
-                    if ! command -v helm >/dev/null 2>&1; then
-                        curl -fsSL -o get_helm.sh https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-3
+                    if [ "$STAGE" = "pre" ] && ! command -v helm >/dev/null 2>&1; then
+                        curl -fsSL --retry 3 -o get_helm.sh https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-3
                         chmod +x get_helm.sh
                         USE_SUDO=false HELM_INSTALL_DIR="$HOME/.local/bin" ./get_helm.sh
                         rm -f get_helm.sh
@@ -153,27 +183,32 @@ pipeline {
         }
 
         stage('Checkout Release Repositories') {
+            when {
+                expression { params.STAGE == 'pre' }
+            }
             steps {
-                checkout([
-                    $class: 'GitSCM',
-                    branches: [[name: "*/${env.OPERATOR_BRANCH}"]],
-                    extensions: [
-                        [$class: 'CleanBeforeCheckout'],
-                        [$class: 'CloneOption', depth: 1, noTags: true, shallow: true],
-                        [$class: 'RelativeTargetDirectory', relativeTargetDir: 'operator-repo']
-                    ],
-                    userRemoteConfigs: [[url: env.OPERATOR_REPO_URL]]
-                ])
-                checkout([
-                    $class: 'GitSCM',
-                    branches: [[name: "*/${env.HELM_BRANCH}"]],
-                    extensions: [
-                        [$class: 'CleanBeforeCheckout'],
-                        [$class: 'CloneOption', depth: 1, noTags: true, shallow: true],
-                        [$class: 'RelativeTargetDirectory', relativeTargetDir: 'helm-charts-repo']
-                    ],
-                    userRemoteConfigs: [[url: env.HELM_REPO_URL]]
-                ])
+                dir('operator-repo') {
+                    checkout([
+                        $class: 'GitSCM',
+                        branches: [[name: "*/${env.OPERATOR_BRANCH}"]],
+                        extensions: [
+                            [$class: 'CleanBeforeCheckout'],
+                            [$class: 'CloneOption', depth: 1, noTags: true, shallow: true]
+                        ],
+                        userRemoteConfigs: [[url: env.OPERATOR_REPO_URL]]
+                    ])
+                }
+                dir('helm-charts-repo') {
+                    checkout([
+                        $class: 'GitSCM',
+                        branches: [[name: "*/${env.HELM_BRANCH}"]],
+                        extensions: [
+                            [$class: 'CleanBeforeCheckout'],
+                            [$class: 'CloneOption', depth: 1, noTags: true, shallow: true]
+                        ],
+                        userRemoteConfigs: [[url: env.HELM_REPO_URL]]
+                    ])
+                }
                 script {
                     checkoutIfBranchExists(
                         env.VS_REPO_URL,
@@ -192,25 +227,45 @@ pipeline {
         stage('Confirm Release') {
             steps {
                 script {
-                    def result = sh(
-                        script: '''
-                            export PATH="$HOME/.local/bin:$PATH"
-                            set +e
-                            PYTHONUNBUFFERED=1 uv run -q --with pyyaml cloud/scripts/confirm-release.py \
-                                "$ABBREV" \
-                                "$VERSION" \
-                                operator-repo \
-                                helm-charts-repo \
-                                version-service-repo-nonprod \
-                                version-service-repo-prod \
-                                > confirm-release-report.txt
-                            status=$?
-                            echo '===== Confirm release report ====='
-                            cat confirm-release-report.txt
-                            exit $status
-                        ''',
-                        returnStatus: true
-                    )
+                    def runConfirm = {
+                        return sh(
+                            script: '''
+                                export PATH="$HOME/.local/bin:$PATH"
+                                set +e
+                                if [ "$STAGE" = "post" ]; then
+                                    PYTHONUNBUFFERED=1 uv run -q --with pyyaml cloud/scripts/confirm-release.py \
+                                        --stage post \
+                                        "$ABBREV" \
+                                        "$VERSION" \
+                                        > confirm-release-report.txt
+                                else
+                                    PYTHONUNBUFFERED=1 uv run -q --with pyyaml cloud/scripts/confirm-release.py \
+                                        --stage pre \
+                                        "$ABBREV" \
+                                        "$VERSION" \
+                                        operator-repo \
+                                        helm-charts-repo \
+                                        version-service-repo-nonprod \
+                                        version-service-repo-prod \
+                                        > confirm-release-report.txt
+                                fi
+                                status=$?
+                                echo '===== Confirm release report ====='
+                                cat confirm-release-report.txt
+                                exit $status
+                            ''',
+                            returnStatus: true
+                        )
+                    }
+
+                    def result
+                    if (params.STAGE == 'post') {
+                        withCredentials([string(credentialsId: 'GITHUB_API_TOKEN', variable: 'GITHUB_TOKEN')]) {
+                            result = runConfirm()
+                        }
+                    } else {
+                        result = runConfirm()
+                    }
 
                     archiveArtifacts(
                         artifacts: 'confirm-release-report.txt',
@@ -221,7 +276,7 @@ pipeline {
 
                     if (result != 0) {
                         error(
-                            "Release repositories are OUT OF SYNC for " +
+                            "Release confirmation (${params.STAGE}) failed for " +
                             "${params.OPERATOR} ${params.VERSION}. See confirm-release-report.txt."
                         )
                     }
@@ -238,7 +293,7 @@ pipeline {
                     channel: '#cloud-dev-ci',
                     color: 'good',
                     message: """:white_check_mark: *Confirm Release passed*
-`${params.OPERATOR}` · `v${params.VERSION}`
+`${params.OPERATOR}` · `v${params.VERSION}` · `${params.STAGE}`
 
 ${details}
 
@@ -261,7 +316,7 @@ ${details}
                     channel: '#cloud-dev-ci',
                     color: '#FF0000',
                     message: """:x: *Confirm Release failed*
-`${params.OPERATOR}` · `v${params.VERSION}`
+`${params.OPERATOR}` · `v${params.VERSION}` · `${params.STAGE}`
 
 ${details}
 
