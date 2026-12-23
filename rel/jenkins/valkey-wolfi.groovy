@@ -18,6 +18,10 @@ library changelog: false, identifier: 'lib@hetzner', retriever: modernSCM([
 // artifact perconalab/valkey:relock-<series>-<stamp>-locks and a release build of it (RELOCK_ARTIFACT) is queued; the
 // GitHub Action relock-pr.yaml opens the PR. That build also runs jenkins/scripts/verify-relock.sh before the
 // approval: no finding a relock removes may be left.
+// arm64: when the series' lock files pin aarch64 packages (or ARM64 is checked, for the relock that adds them), the
+// aarch64 packages are built on an Arm agent in parallel with the x86_64 ones, every image is one multi-arch index
+// (IMAGE_ARCHS=x86_64,aarch64: scanned, signed and attested per architecture), and before the push the Arm agent
+// rebuilds the images from the same packages and lock files (same digests required) and runs the image suites on arm64.
 // Slack (#releases-ci): start, the images in perconalab (tags, digests), the approval request (who, until when), the
 // end (released, relock handed over, or which stage failed and why); a relock release ends by asking for its PR merge.
 // The repo's jenkins/README.md describes the keys and credentials. Parameters reach the shell steps as environment
@@ -40,6 +44,17 @@ void installHostTools() {
             sudo yum install -y -q make git curl python3
         fi
     '''
+}
+
+String armLabel() {
+    return params.CLOUD == 'Hetzner' ? 'docker-aarch64' : 'docker-32gb-aarch64'
+}
+
+// a checkout of CHECKOUT_COMMIT (on GitHub; a relock commit may not be) on another agent
+void checkoutCommit() {
+    checkout([$class: 'GitSCM', branches: [[name: env.CHECKOUT_COMMIT]],
+        userRemoteConfigs: [[url: params.GIT_REPO]],
+        extensions: [[$class: 'CloneOption', shallow: false, noTags: false]]])
 }
 
 void cleanUpWS() {
@@ -122,6 +137,11 @@ pipeline {
             description: 'Set by AUTO_RELOCK: release the lock files of this artifact (perconalab/valkey:relock-...-locks@sha256:...) on GIT_BRANCH, its base commit; empty for a normal release',
             name: 'RELOCK_ARTIFACT'
         )
+        booleanParam(
+            defaultValue: false,
+            description: 'Add arm64: build the aarch64 packages on an Arm agent and lock or release multi-arch images. Only needed for the relock that adds aarch64 to the lock files: once they have it, every build is multi-arch',
+            name: 'ARM64'
+        )
         string(
             defaultValue: '100',
             description: 'Free disk (GB) the preflight requires on the build agent',
@@ -154,7 +174,7 @@ pipeline {
                         notify('#00FF00', params.AUTO_RELOCK ? 'relock build started (CVE watch)' :
                             params.RELOCK ? 'relock started' :
                             params.RELOCK_ARTIFACT?.trim() ? "release build of the relock ${params.RELOCK_ARTIFACT.tokenize('/').last()} started" :
-                            "release build of ${params.GIT_BRANCH} started")
+                            "release build of ${params.GIT_BRANCH} started" + (params.ARM64 ? ' (with arm64)' : ''))
                         cleanUpWS()
                         installHostTools()
                         checkout([$class: 'GitSCM', branches: [[name: params.GIT_BRANCH]],
@@ -172,6 +192,12 @@ pipeline {
                                 sh 'jenkins/scripts/relock-handoff.sh apply "$RELOCK_ARTIFACT"'
                             }
                             env.BUILD_COMMIT = sh(script: 'git rev-parse HEAD', returnStdout: true).trim()
+                            // multi-arch when asked for, or when the lock files already pin aarch64 packages
+                            def armLocks = sh(returnStatus: true,
+                                script: 'grep -qs \'"architecture": *"aarch64"\' series/"$SERIES"/images/*.lock.json') == 0
+                            env.MULTI_ARCH = (params.ARM64 || armLocks).toString()
+                            env.IMAGE_ARCHS = env.MULTI_ARCH == 'true' ? 'x86_64,aarch64' : 'x86_64'
+                            echo "image architectures: ${env.IMAGE_ARCHS}"
                         }
                         sh 'git log -1 --format="%H %s"'
                     }
@@ -195,11 +221,66 @@ pipeline {
                         }
                     }
                 }
+                stage('Packages') {
+                    // a relock needs the packages only to resolve the locks: no reproducibility build
+                    environment { PHASE_A = "${params.RELOCK || params.AUTO_RELOCK ? 'REPRO=0' : 'RELEASE=1'}" }
+                    parallel {
+                        stage('x86_64 packages') {
+                            steps {
+                                mark()
+                                sh 'make tools-pull && env $PHASE_A make phase-a'
+                            }
+                        }
+                        stage('aarch64 packages') {
+                            when {
+                                // skipped stages must not wait for an Arm agent
+                                beforeAgent true
+                                expression { env.MULTI_ARCH == 'true' }
+                            }
+                            agent { label armLabel() }
+                            environment { ARCH = 'aarch64' }
+                            steps {
+                                mark()
+                                cleanUpWS()
+                                installHostTools()
+                                checkoutCommit()
+                                withEnv(["RELOCK=${params.RELOCK || params.AUTO_RELOCK}"]) {
+                                    sh 'jenkins/scripts/preflight.sh release'
+                                }
+                                withCredentials([file(credentialsId: 'valkey-wolfi-apk-key', variable: 'APK_KEY_FILE'),
+                                        file(credentialsId: 'valkey-wolfi-cosign-key', variable: 'COSIGN_KEY_FILE'),
+                                        string(credentialsId: 'valkey-wolfi-cosign-password', variable: 'COSIGN_PASSWORD')]) {
+                                    sh 'jenkins/scripts/install-keys.sh install release'
+                                }
+                                sh 'make tools-pull && env $PHASE_A make phase-a'
+                                stash name: 'apks-aarch64', includes: "out/${params.SERIES}/repo/aarch64/*.apk"
+                            }
+                            post {
+                                always {
+                                    sh 'jenkins/scripts/install-keys.sh clean release || true'
+                                    sh 'tar -czf aarch64-logs.tar.gz "out/$SERIES/logs" || true'
+                                    archiveArtifacts artifacts: 'aarch64-logs.tar.gz', allowEmptyArchive: true
+                                    cleanUpWS()
+                                    deleteDir()
+                                }
+                            }
+                        }
+                    }
+                }
+                stage('aarch64 packages into the repository') {
+                    when { expression { env.MULTI_ARCH == 'true' } }
+                    steps {
+                        mark()
+                        unstash 'apks-aarch64'
+                        // a new signed index over them, with the release apk key installed above
+                        sh 'ARCH=aarch64 scripts/reindex-repo.sh'
+                    }
+                }
                 stage('Relock') {
                     when { expression { params.RELOCK || params.AUTO_RELOCK } }
                     steps {
                         mark()
-                        sh 'make tools-pull phase-a REPRO=0 && make registry-up images-lock'
+                        sh 'make registry-up images-lock'
                         archiveArtifacts artifacts: "series/${params.SERIES}/images/*.lock.json", fingerprint: true
                     }
                 }
@@ -235,6 +316,7 @@ pipeline {
                                     booleanParam(name: 'RELOCK', value: false),
                                     booleanParam(name: 'AUTO_RELOCK', value: false),
                                     string(name: 'RELOCK_ARTIFACT', value: env.RELOCK_REF),
+                                    booleanParam(name: 'ARM64', value: params.ARM64),
                                     string(name: 'MIN_GB', value: params.MIN_GB)
                                 ]
                             }
@@ -247,7 +329,54 @@ pipeline {
                         mark()
                         withCredentials([string(credentialsId: 'valkey-wolfi-cosign-password', variable: 'COSIGN_PASSWORD')]) {
                             // BUILD_ID would add a -<build number> tag to every image (scripts/apko-build.sh): not for releases
-                            sh 'unset BUILD_ID; make tools-pull && RELEASE=1 make all'
+                            // the packages are built (stage Packages); the report is made in post
+                            sh 'unset BUILD_ID; RELEASE=1 make phase-b'
+                        }
+                        script {
+                            if (env.MULTI_ARCH == 'true') {
+                                // for the Arm agent: both package sets, the lock files used, and the digests built here
+                                sh 'rm -rf out/x86-digests && mkdir -p out/x86-digests && cp out/"$SERIES"/results/*.digest out/x86-digests/'
+                                stash name: 'arm-check', includes: "out/${params.SERIES}/repo/**, " +
+                                    "series/${params.SERIES}/images/*.lock.json, out/x86-digests/*"
+                            }
+                        }
+                    }
+                }
+                stage('arm64: same images, image suites') {
+                    when {
+                        // skipped stages must not wait for an Arm agent
+                        beforeAgent true
+                        expression { env.MULTI_ARCH == 'true' && !params.RELOCK && !params.AUTO_RELOCK }
+                    }
+                    agent { label armLabel() }
+                    steps {
+                        mark()
+                        cleanUpWS()
+                        installHostTools()
+                        checkoutCommit()
+                        unstash 'arm-check'
+                        // no secret here: the images need only the committed apk public key
+                        sh '''
+                            unset BUILD_ID
+                            make tools-pull registry-up
+                            RELEASE=1 make images
+                            rc=0
+                            for f in out/x86-digests/*.digest; do
+                                ours="out/$SERIES/results/$(basename "$f")"
+                                if cmp -s "$f" "$ours"; then echo "same: $(basename "$f" .digest) $(cat "$f")"
+                                else echo "DIFFERENT: $(basename "$f" .digest): x86_64 agent $(cat "$f"), arm64 agent $(cat "$ours" 2>/dev/null)"; rc=1; fi
+                            done
+                            [ "$rc" -eq 0 ]
+                            make test-valkey test-bundle
+                        '''
+                    }
+                    post {
+                        always {
+                            sh 'tar -czf arm64-test-logs.tar.gz "out/$SERIES/logs" || true'
+                            archiveArtifacts artifacts: 'arm64-test-logs.tar.gz', allowEmptyArchive: true
+                            sh 'docker rm -f valkey-wolfi-registry || true'
+                            cleanUpWS()
+                            deleteDir()
                         }
                     }
                 }
@@ -259,7 +388,9 @@ pipeline {
                                 usernameVariable: 'DOCKER_USER', passwordVariable: 'DOCKER_PASS')]) {
                             sh 'COSIGN_PUB=keys/cosign.pub jenkins/scripts/publish.sh perconalab -wolfi'
                         }
-                        stash name: 'published', includes: "out/${params.SERIES}/results/published-perconalab.tsv"
+                        // the .platforms files: the promotion verifies the image of each architecture as well
+                        stash name: 'published', includes: "out/${params.SERIES}/results/published-perconalab.tsv, " +
+                            "out/${params.SERIES}/results/*.platforms"
                     }
                 }
                 stage('Trivy: perconalab images') {
