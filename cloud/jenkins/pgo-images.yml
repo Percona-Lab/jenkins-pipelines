@@ -2,7 +2,7 @@
     name: pgo-images
     project-type: pipeline
     description: |
-        Tests several PG images in one build, one GKE cluster per image.
+        Tests several ARM64 PG images in one build, one GKE cluster per image.
         Keep the job name short: it is part of the GKE cluster names, which are limited to 40 characters.
         Do not edit this job through the web!
     concurrent: false
