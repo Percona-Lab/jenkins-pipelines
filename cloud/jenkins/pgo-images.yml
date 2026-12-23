@@ -1,0 +1,22 @@
+- job:
+    name: pgo-images
+    project-type: pipeline
+    description: |
+        Tests several PG images in one build, one GKE cluster per image.
+        Keep the job name short: it is part of the GKE cluster names, which are limited to 40 characters.
+        Do not edit this job through the web!
+    concurrent: false
+    properties:
+    - build-discarder:
+        days-to-keep: -1
+        num-to-keep: 10
+        artifact-days-to-keep: -1
+        artifact-num-to-keep: 10
+    pipeline-scm:
+      scm:
+        - git:
+            url: https://github.com/Percona-Lab/jenkins-pipelines.git
+            branches: ["master"]
+            wipe-workspace: false
+      lightweight-checkout: true
+      script-path: cloud/jenkins/pgo_images.groovy

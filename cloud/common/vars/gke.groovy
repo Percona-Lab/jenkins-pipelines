@@ -153,6 +153,11 @@ void shutdownCluster(Map clusterCfg, Map libraries, boolean async = true) {
                 '''
             }
         }
+        // The delete command fails when an earlier --async deletion is still running, so wait for
+        // the cluster itself to be gone.
+        for (int i = 0; !async && i < 40 && clusterExists(clusterCfg, libraries); i++) {
+            sleep(time: 15, unit: 'SECONDS')
+        }
     }
 }
 
