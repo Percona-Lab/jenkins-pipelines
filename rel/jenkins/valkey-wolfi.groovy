@@ -14,9 +14,12 @@ library changelog: false, identifier: 'lib@hetzner', retriever: modernSCM([
 //   3. jenkins/scripts/promote.sh copies the same digests under the same tags from perconalab to docker.io/percona,
 //      verifying the signatures on both sides. Nothing is rebuilt.
 // AUTO_RELOCK (started by hetzner-valkey-wolfi-cve-watch when a published image has a finding with a fixed Wolfi
-// package): re-resolves the lock files; when they changed, jenkins/scripts/relock-pr.sh pushes them as branch
-// auto/relock-<series>-<stamp> plus tag relock-<series>-<stamp>, opens a PR, and a release build of that tag is queued.
-// That build also runs jenkins/scripts/verify-relock.sh before the approval: no finding a relock removes may be left.
+// package): re-resolves the lock files; when they changed, jenkins/scripts/relock-handoff.sh pushes them as the signed
+// artifact perconalab/valkey:relock-<series>-<stamp>-locks and a release build of it (RELOCK_ARTIFACT) is queued; the
+// GitHub Action relock-pr.yaml opens the PR. That build also runs jenkins/scripts/verify-relock.sh before the
+// approval: no finding a relock removes may be left.
+// Slack (#releases-ci): start, the images in perconalab (tags, digests), the approval request (who, until when), the
+// end (released, relock handed over, or which stage failed and why); a relock release ends by asking for its PR merge.
 // The repo's jenkins/README.md describes the keys and credentials. Parameters reach the shell steps as environment
 // variables, never interpolated into the script text.
 
@@ -42,6 +45,26 @@ void installHostTools() {
 void cleanUpWS() {
     // melange and apko leave root-owned files in the workspace
     sh 'sudo rm -rf ./* ./.[!.]* || true'
+}
+
+// the stage that runs now, for the failure message (stages run one after another)
+void mark() {
+    env.LAST_STAGE = env.STAGE_NAME
+}
+
+void notify(String colour, String text) {
+    slackNotify('#releases-ci', colour, "[${JOB_NAME}]: Valkey Wolfi ${params.SERIES} ${text} - [${BUILD_URL}]")
+}
+
+// the GitHub page of the relock PR of RELOCK_ARTIFACT (its branch: auto/relock-<series>-<stamp>), or ''
+@NonCPS
+String relockPrLink() {
+    def m = (params.RELOCK_ARTIFACT ?: '') =~ /:relock-([0-9.]+-[0-9TZ]+)-locks/
+    if (!m.find()) {
+        return ''
+    }
+    def repo = params.GIT_REPO.replaceFirst(/\.git$/, '')
+    return "${repo}/pulls?q=is%3Apr+head%3Aauto%2Frelock-${m.group(1)}"
 }
 
 pipeline {
@@ -127,8 +150,11 @@ pipeline {
             stages {
                 stage('Checkout') {
                     steps {
-                        slackNotify("#releases-ci", "#00FF00",
-                            "[${JOB_NAME}]: starting Valkey Wolfi ${params.SERIES} release build - [${BUILD_URL}]")
+                        mark()
+                        notify('#00FF00', params.AUTO_RELOCK ? 'relock build started (CVE watch)' :
+                            params.RELOCK ? 'relock started' :
+                            params.RELOCK_ARTIFACT?.trim() ? "release build of the relock ${params.RELOCK_ARTIFACT.tokenize('/').last()} started" :
+                            "release build of ${params.GIT_BRANCH} started")
                         cleanUpWS()
                         installHostTools()
                         checkout([$class: 'GitSCM', branches: [[name: params.GIT_BRANCH]],
@@ -152,6 +178,7 @@ pipeline {
                 }
                 stage('Preflight') {
                     steps {
+                        mark()
                         // RELOCK and MIN_GB reach the script as the job parameters; AUTO_RELOCK is a relock too
                         withEnv(["RELOCK=${params.RELOCK || params.AUTO_RELOCK}"]) {
                             sh 'jenkins/scripts/preflight.sh release'
@@ -160,6 +187,7 @@ pipeline {
                 }
                 stage('Keys') {
                     steps {
+                        mark()
                         withCredentials([file(credentialsId: 'valkey-wolfi-apk-key', variable: 'APK_KEY_FILE'),
                                 file(credentialsId: 'valkey-wolfi-cosign-key', variable: 'COSIGN_KEY_FILE'),
                                 string(credentialsId: 'valkey-wolfi-cosign-password', variable: 'COSIGN_PASSWORD')]) {
@@ -170,6 +198,7 @@ pipeline {
                 stage('Relock') {
                     when { expression { params.RELOCK || params.AUTO_RELOCK } }
                     steps {
+                        mark()
                         sh 'make tools-pull phase-a REPRO=0 && make registry-up images-lock'
                         archiveArtifacts artifacts: "series/${params.SERIES}/images/*.lock.json", fingerprint: true
                     }
@@ -177,6 +206,7 @@ pipeline {
                 stage('Relock hand-off and release build') {
                     when { expression { params.AUTO_RELOCK } }
                     steps {
+                        mark()
                         // no GitHub credentials: the lock files go as a signed artifact in perconalab, the GitHub
                         // Action relock-pr.yaml turns it into a PR
                         withCredentials([usernamePassword(credentialsId: env.DOCKER_HUB_CREDENTIALS,
@@ -214,6 +244,7 @@ pipeline {
                 stage('Build, test, scan, sign') {
                     when { expression { !params.RELOCK && !params.AUTO_RELOCK } }
                     steps {
+                        mark()
                         withCredentials([string(credentialsId: 'valkey-wolfi-cosign-password', variable: 'COSIGN_PASSWORD')]) {
                             // BUILD_ID would add a -<build number> tag to every image (scripts/apko-build.sh): not for releases
                             sh 'unset BUILD_ID; make tools-pull && RELEASE=1 make all'
@@ -223,6 +254,7 @@ pipeline {
                 stage('Push to perconalab') {
                     when { expression { !params.RELOCK && !params.AUTO_RELOCK } }
                     steps {
+                        mark()
                         withCredentials([usernamePassword(credentialsId: env.DOCKER_HUB_CREDENTIALS,
                                 usernameVariable: 'DOCKER_USER', passwordVariable: 'DOCKER_PASS')]) {
                             sh 'COSIGN_PUB=keys/cosign.pub jenkins/scripts/publish.sh perconalab -wolfi'
@@ -233,10 +265,43 @@ pipeline {
                 stage('Trivy: perconalab images') {
                     when { expression { !params.RELOCK && !params.AUTO_RELOCK } }
                     steps {
+                        mark()
                         withCredentials([usernamePassword(credentialsId: env.DOCKER_HUB_CREDENTIALS,
                                 usernameVariable: 'DOCKER_USER', passwordVariable: 'DOCKER_PASS')]) {
                             // TRIVY_SEVERITY reaches the script as the job parameter
-                            sh 'jenkins/scripts/scan-published.sh "out/$SERIES/results/published-perconalab.tsv"'
+                            script {
+                                def rc = sh(script: 'jenkins/scripts/scan-published.sh "out/$SERIES/results/published-perconalab.tsv"',
+                                    returnStatus: true)
+                                if (rc != 0) {
+                                    // per image: the count of findings by severity, from the trivy reports
+                                    env.FAIL_DETAIL = sh(returnStdout: true, script: '''
+                                        python3 - "out/$SERIES/results" <<'EOF' || echo "see the trivy reports in the build artifacts"
+import collections, glob, json, os, sys
+out = []
+for f in sorted(glob.glob(os.path.join(sys.argv[1], 'published-cve-*-trivy.json'))):
+    c = collections.Counter(v['Severity'] for r in json.load(open(f)).get('Results') or []
+                            for v in r.get('Vulnerabilities') or [])
+    if c:
+        image = os.path.basename(f)[len('published-cve-'):-len('-trivy.json')]
+        out.append(image + ' ' + ' '.join(f'{k} {n}' for k, n in sorted(c.items())))
+print('trivy findings in perconalab: ' + ('; '.join(out) or 'none reported, see the log'))
+EOF
+                                    ''').trim()
+                                    error(env.FAIL_DETAIL)
+                                }
+                            }
+                        }
+                        script {
+                            // tags and digests of what is now in perconalab (image, repository, digest, tags)
+                            def lines = readFile("out/${params.SERIES}/results/published-perconalab.tsv").readLines()
+                                .findAll { it.trim() }.collect {
+                                    def f = it.split('\t')
+                                    "${f[1]}:{${f[3]}}@${f[2].take(19)}"
+                                }
+                            notify('#00FF00', "in perconalab, trivy found nothing: ${lines.join(', ')}")
+                            // for the approval message: that stage holds no agent
+                            env.APPROVAL_UNTIL = sh(returnStdout: true,
+                                script: 'date -u -d "+$APPROVAL_HOURS hours" "+%Y-%m-%d %H:%M UTC" || echo "in $APPROVAL_HOURS hours"').trim()
                         }
                     }
                 }
@@ -245,6 +310,7 @@ pipeline {
                     // gone from the new perconalab images (grype and trivy, every severity) before anyone is asked to approve
                     when { expression { !params.RELOCK && !params.AUTO_RELOCK && params.RELOCK_ARTIFACT?.trim() } }
                     steps {
+                        mark()
                         withCredentials([usernamePassword(credentialsId: env.DOCKER_HUB_CREDENTIALS,
                                 usernameVariable: 'DOCKER_USER', passwordVariable: 'DOCKER_PASS')]) {
                             sh 'jenkins/scripts/verify-relock.sh perconalab "$SERIES"'
@@ -271,9 +337,14 @@ pipeline {
         stage('Approve release to percona') {
             when { expression { !params.RELOCK && !params.AUTO_RELOCK } }
             steps {
-                slackNotify("#releases-ci", "#FFFF00",
-                    "[${JOB_NAME}]: Valkey Wolfi ${params.SERIES} is in perconalab with no CVE findings, waiting for approval to release to percona - [${BUILD_URL}input]")
+                mark()
                 script {
+                    def who = params.APPROVERS?.trim() ?: 'anyone who can build this job'
+                    slackNotify('#releases-ci', '#FFFF00',
+                        "[${JOB_NAME}]: ACTION REQUIRED: approve the release of Valkey Wolfi ${params.SERIES} from perconalab to percona" +
+                        (params.RELOCK_ARTIFACT?.trim() ? ' (relock: CVE fixes)' : '') +
+                        "; approvers: ${who}; until ${env.APPROVAL_UNTIL ?: params.APPROVAL_HOURS + ' hours from now'} - [${BUILD_URL}input]")
+                    env.APPROVAL_START_MS = "${currentBuild.duration}"
                     def ask = [message: "Release the Valkey Wolfi ${params.SERIES} images from perconalab to percona?",
                                ok: 'Release to percona', submitterParameter: 'APPROVED_BY']
                     if (params.APPROVERS?.trim()) {
@@ -292,6 +363,7 @@ pipeline {
             agent { label params.CLOUD == 'Hetzner' ? 'docker-x64' : 'docker-32gb' }
             options { timeout(time: 2, unit: 'HOURS') }
             steps {
+                mark()
                 cleanUpWS()
                 installHostTools()
                 checkout([$class: 'GitSCM', branches: [[name: env.CHECKOUT_COMMIT]],
@@ -315,20 +387,35 @@ pipeline {
 
     post {
         success {
-            slackNotify("#releases-ci", "#00FF00",
-                "[${JOB_NAME}]: Valkey Wolfi ${params.SERIES} " +
-                (params.AUTO_RELOCK ? (env.RELOCK_REF == 'unchanged' ? 'relock changed no package version, nothing to rebuild' :
-                    "lock files re-resolved and handed over as ${env.RELOCK_REF}, release build queued (the PR comes from the GitHub Action relock-pr.yaml)") :
-                 params.RELOCK ? 'lock files re-resolved' : "released to percona (approved by ${env.APPROVED_BY})") +
-                " - [${BUILD_URL}]")
+            script {
+                if (params.AUTO_RELOCK) {
+                    notify('#00FF00', env.RELOCK_REF == 'unchanged' ? 'relock changed no package version, nothing to rebuild' :
+                        "lock files re-resolved and handed over as ${env.RELOCK_REF}, release build queued (the GitHub Action relock-pr.yaml opens the PR within the hour)")
+                } else if (params.RELOCK) {
+                    notify('#FFFF00', 'ACTION REQUIRED: lock files re-resolved; commit the archived lock files (build artifacts) to main')
+                } else if (relockPrLink()) {
+                    notify('#FFFF00', "released to percona (approved by ${env.APPROVED_BY}); ACTION REQUIRED: merge the relock PR ${relockPrLink()}")
+                } else {
+                    notify('#00FF00', "released to percona (approved by ${env.APPROVED_BY})")
+                }
+            }
         }
         aborted {
-            slackNotify("#releases-ci", "#FFFF00",
-                "[${JOB_NAME}]: Valkey Wolfi ${params.SERIES} not released to percona (aborted or no approval) - [${BUILD_URL}]")
+            script {
+                def text = 'aborted'
+                if (env.LAST_STAGE == 'Approve release to percona') {
+                    def waited = (currentBuild.duration - ((env.APPROVAL_START_MS ?: '0') as long)) / 3600000
+                    text = waited >= (params.APPROVAL_HOURS as int) - 0.02 ?
+                        "not approved within ${params.APPROVAL_HOURS} hours: not released to percona, the images stay in perconalab" :
+                        'approval declined or the build aborted: not released to percona, the images stay in perconalab'
+                } else if (env.LAST_STAGE) {
+                    text = "aborted in stage '${env.LAST_STAGE}'"
+                }
+                notify('#FFFF00', text)
+            }
         }
         failure {
-            slackNotify("#releases-ci", "#FF0000",
-                "[${JOB_NAME}]: Valkey Wolfi ${params.SERIES} release failed - [${BUILD_URL}]")
+            notify('#FF0000', "failed in stage '${env.LAST_STAGE ?: 'unknown'}'" + (env.FAIL_DETAIL ? ": ${env.FAIL_DETAIL}" : ''))
         }
     }
 }
