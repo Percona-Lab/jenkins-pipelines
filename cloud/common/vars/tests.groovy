@@ -1258,7 +1258,8 @@ void runTest(Map testConfig) {
         try {
             pushLogFile(testName, [
                 sourceDir     : 'source',
-                gitShortCommit: testVariables.git_short_commit
+                gitShortCommit: testVariables.git_short_commit,
+                logPrefix     : testVariables.log_prefix
             ])
         } catch (logErr) {
             echo "Warning: failed to push log for ${testName}: ${logErr}"
@@ -1798,7 +1799,7 @@ void pushLogFile(String testName, Map config = [:]) {
     def sourceDir = config.sourceDir ?: 'source'
     def gitShortCommit = config.gitShortCommit ?: env.GIT_SHORT_COMMIT
     def logFilePath = "${sourceDir}/e2e-tests/logs/${testName}.log"
-    def logFileName = "${testName}.log"
+    def logFileName = "${config.logPrefix ?: ''}${testName}.log"
 
     echo "Push logfile ${logFileName} to S3!"
     withCredentials([aws(credentialsId: 'AMI/OVF', accessKeyVariable: 'AWS_ACCESS_KEY_ID', secretKeyVariable: 'AWS_SECRET_ACCESS_KEY')]) {

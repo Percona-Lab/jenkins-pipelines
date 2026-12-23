@@ -11,7 +11,8 @@ def loadLibraries() {
         doks        : load('cloud/common/vars/doks.groovy'),
         openshift   : load('cloud/common/vars/openshift.groovy'),
         minikube    : load('cloud/common/vars/minikube.groovy'),
-        tests       : load('cloud/common/vars/tests.groovy')
+        tests       : load('cloud/common/vars/tests.groovy'),
+        pgImages    : load('cloud/common/vars/pgImages.groovy')
     ]
 }
 
