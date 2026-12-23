@@ -82,34 +82,20 @@ List parseImages(String text) {
     return images
 }
 
-// [testList, testSuite] of an image in a hotfix release (rules in CLOUD-1015).
-Map hotfixTests(Map image, String arch) {
-    if (arch == 'arm64') {
-        // select-tests.sh has no rule for this yet. Use it here once tests.yaml has one.
-        return [testList: 'demand-backup']
-    }
-    if (image.flavor == 'postgis' || image.ubi != 'UBI9') {
-        return [testSuite: 'pg-smoke']
-    }
-    error("${image.image} gets the full release suite on ${arch}, which is too long for one cluster. Use a pgo-gke job, or set TEST_SUITE or TEST_LIST.")
-}
-
 // One run per image: [label, image, vars], where vars are the test variables of tests.groovy.
 // cfg: images (the IMAGES text), base (test variables common to all images), testList, testSuite
-// ('auto' picks hotfixTests), ignorePreviousRun, skipTestWarnings.
+// ('auto' runs demand-backup), ignorePreviousRun, skipTestWarnings.
 // Everything is checked here, before the first cluster is created.
 List prepareRuns(Map cfg) {
     def tests = cfg.base.libraries.tests
     def clusters = []
     def runs = []
     def platformVersion = cfg.base.platform_version
+    // ARM64 images run only demand-backup in a hotfix release (CLOUD-1015). select-tests.sh has no
+    // rule for this yet. Use it here once tests.yaml has one.
+    def testList = (cfg.testSuite == 'auto' && !cfg.testList?.trim()) ? 'demand-backup' : cfg.testList
 
     for (image in parseImages(cfg.images)) {
-        def selection = [testList: cfg.testList, testSuite: cfg.testSuite]
-        if (cfg.testSuite == 'auto' && !cfg.testList?.trim()) {
-            selection = hotfixTests(image, cfg.base.platform_arch)
-        }
-
         echo "=========================[ ${image.label}: ${image.image} ]========================="
         def vars = cfg.base + [
             pillar_version  : image.pillar,
@@ -132,8 +118,8 @@ List prepareRuns(Map cfg) {
         vars.log_prefix = "${image.label}-".toString()
 
         tests.initTestRun(vars, [
-            testList         : selection.testList,
-            testSuite        : selection.testSuite,
+            testList         : testList,
+            testSuite        : cfg.testSuite,
             ignorePreviousRun: cfg.ignorePreviousRun
         ])
         runs << [label: image.label, image: image.image, vars: vars, claimed: false]

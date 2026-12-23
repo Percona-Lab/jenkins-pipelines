@@ -19,11 +19,11 @@ String jenkinsAgentLabel() {
 pipeline {
     parameters {
         text(name: 'IMAGES', defaultValue: '', description: 'PG images to test, one per line: official, PostGIS or community. Each image gets its own cluster. ex: percona/percona-distribution-postgresql:18.7.1-4-ubi8')
-        choice(name: 'ARCH', choices: ['arm64', 'amd64'], description: 'Architecture')
+        choice(name: 'ARCH', choices: ['arm64'], description: 'Architecture')
         choice(name: 'PLATFORM', choices: ['gke'], description: 'Kubernetes platform')
         string(name: 'IMAGE_OPERATOR', defaultValue: '', description: 'Operator image, not built by this job. Empty: IMAGE_OPERATOR from release_versions. ex: perconalab/percona-postgresql-operator:main')
         string(name: 'MAX_PARALLEL', defaultValue: '8', description: 'Clusters running at the same time, 1 to 12. The other images wait for a free one.')
-        choice(name: 'TEST_SUITE', choices: ['auto', 'pg-smoke', 'release'], description: 'Suite from e2e-tests/tests.yaml, used only if TEST_LIST is not specified. auto: demand-backup for ARM64 images, pg-smoke for AMD64 PostGIS, UBI8 and UBI10 images. The tests of an image run one after another on one cluster, which GKE cleanup deletes after 6 hours, so use the pgo-gke jobs for the full release suite.')
+        choice(name: 'TEST_SUITE', choices: ['auto', 'pg-smoke', 'release'], description: 'Suite from e2e-tests/tests.yaml, used only if TEST_LIST is not specified. auto: only demand-backup, as in hotfix releases. The tests of an image run one after another on one cluster, which GKE cleanup deletes after 6 hours, so use the pgo-gke jobs for the full release suite.')
         text(name: 'TEST_LIST', defaultValue: '', description: 'List of tests to run for every image, separated by new line')
         choice(name: 'IGNORE_PREVIOUS_RUN', choices: ['NO', 'YES'], description: 'NO: run only the image and test pairs that did not pass yet with the same parameters. YES: run all')
         string(name: 'GIT_BRANCH', defaultValue: 'main', description: 'Tag/Branch for percona/percona-postgresql-operator repository. The other images (pgBouncer, pgBackRest, upgrade, ...) come from its release_versions file.')
