@@ -29,7 +29,7 @@ pipeline {
             name: 'USE_ONDEMAND')
         string(
             defaultValue: 'main',
-            description: 'Tag/Branch for pmm-qa repository',
+            description: 'Tag/Branch of percona/pmm to take testing/ from',
             name: 'PMM_QA_GIT_BRANCH')
         string(
             defaultValue: '',

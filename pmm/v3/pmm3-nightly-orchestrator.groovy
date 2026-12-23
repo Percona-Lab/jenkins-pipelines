@@ -26,7 +26,7 @@ properties([
             trim: true),
         string(
             defaultValue: 'main',
-            description: 'Tag/Branch for the pmm-qa repository',
+            description: 'Tag/Branch of percona/pmm to take testing/ from',
             name: 'PMM_QA_GIT_BRANCH',
             trim: true),
         string(
@@ -69,7 +69,7 @@ properties([
             name: 'USE_ONDEMAND'),
         booleanParam(
             defaultValue: true,
-            description: 'Also dispatch the pmm-qa nightly-test-suite workflow',
+            description: 'Also dispatch the qa-nightly-test-suite workflow of percona/pmm',
             name: 'RUN_GH_NIGHTLY_SUITE'),
         booleanParam(
             defaultValue: false,
@@ -235,14 +235,13 @@ def amiUpgradeBranches(Map branches, String serverImage, String expectedVersion)
     pmmVersion('v3')[-5..-1].each { ver ->
         def name = "upgrade / ami ${ver}"
         branches[name] = suite(name, 'pmm3-upgrade-ami-test-runner', [
-            string(name: 'PMM_QA_GIT_BRANCH',             value: params.PMM_QA_GIT_BRANCH),
-            string(name: 'PMM_QA_PRE_UPGRADE_GIT_BRANCH', value: "pmm-${ver}"),
-            string(name: 'AMI_TAG',                       value: amis[ver] ?: ''),
-            string(name: 'DOCKER_TAG_UPGRADE',            value: serverImage),
-            string(name: 'CLIENT_VERSION',                value: ver),
-            string(name: 'CLIENT_REPOSITORY',             value: 'experimental'),
-            string(name: 'PMM_SERVER_LATEST',             value: expectedVersion),
-            string(name: 'UPGRADE_TYPE',                  value: supportsUiUpgrade(ver) ? params.UPGRADE_TYPE : 'DOCKER'),
+            string(name: 'PMM_QA_GIT_BRANCH',  value: params.PMM_QA_GIT_BRANCH),
+            string(name: 'AMI_TAG',            value: amis[ver] ?: ''),
+            string(name: 'DOCKER_TAG_UPGRADE', value: serverImage),
+            string(name: 'CLIENT_VERSION',     value: ver),
+            string(name: 'CLIENT_REPOSITORY',  value: 'experimental'),
+            string(name: 'PMM_SERVER_LATEST',  value: expectedVersion),
+            string(name: 'UPGRADE_TYPE',       value: supportsUiUpgrade(ver) ? params.UPGRADE_TYPE : 'DOCKER'),
             booleanParam(name: 'USE_ONDEMAND', value: params.USE_ONDEMAND),
         ])
     }
@@ -252,7 +251,7 @@ timestamps {
     def serverImage = params.DOCKER_VERSION.trim()
     def imageTag = serverImage.split(':')[1]
     def isRc = imageTag.contains('-rc')
-    // A branch run of pmm-qa is someone's experiment, never the release's evidence.
+    // A run on another branch is someone's experiment, never the release's evidence.
     def notifyRelease = isRc && params.NOTIFY_RELEASE_ROUTINE && params.PMM_QA_GIT_BRANCH == 'main'
     def version = imageTag.split('-rc')[0]
     def installRepo = isRc ? 'testing' : 'experimental'
@@ -383,7 +382,7 @@ timestamps {
         branches['github nightly-test-suite'] = {
             stage('github nightly-test-suite') {
                 node(params.USE_ONDEMAND ? 'cli-ondemand' : 'cli') {
-                    def ghUrl = 'https://github.com/percona/pmm-qa/actions/workflows/nightly-test-suite.yml'
+                    def ghUrl = 'https://github.com/percona/pmm/actions/workflows/qa-nightly-test-suite.yml'
                     def ghVerdict = 'FAILURE'
                     try {
                         writeFile file: 'gh-dispatch.json', text: new JsonBuilder([
@@ -406,7 +405,7 @@ timestamps {
                             sh """
                                 set -euo pipefail
                                 git clone --depth 1 --single-branch --branch "${params.PMM_QA_GIT_BRANCH}" \\
-                                    https://github.com/percona/pmm-qa.git pmm-qa
+                                    https://github.com/percona/pmm.git pmm
 
                                 DISPATCH_AT=\$(date -u +%Y-%m-%dT%H:%M:%SZ)
 
@@ -414,17 +413,17 @@ timestamps {
                                     -H "Accept: application/vnd.github+json" \\
                                     -H "Authorization: Bearer \${GH_TOKEN}" \\
                                     -H "X-GitHub-Api-Version: 2022-11-28" \\
-                                    "https://api.github.com/repos/percona/pmm-qa/actions/workflows/nightly-test-suite.yml/dispatches" \\
+                                    "https://api.github.com/repos/percona/pmm/actions/workflows/qa-nightly-test-suite.yml/dispatches" \\
                                     --data @gh-dispatch.json
 
-                                chmod +x pmm-qa/.github/scripts/wait-for-gh-run.sh \\
-                                         pmm-qa/.github/scripts/wait-for-gh-run-completion.sh
+                                chmod +x pmm/testing/scripts/ci/wait-for-gh-run.sh \\
+                                         pmm/testing/scripts/ci/wait-for-gh-run-completion.sh
 
-                                RUN_ID=\$(pmm-qa/.github/scripts/wait-for-gh-run.sh \\
-                                    "percona/pmm-qa" "nightly-test-suite.yml" "${params.PMM_QA_GIT_BRANCH}" "\${DISPATCH_AT}")
+                                RUN_ID=\$(pmm/testing/scripts/ci/wait-for-gh-run.sh \\
+                                    "percona/pmm" "qa-nightly-test-suite.yml" "${params.PMM_QA_GIT_BRANCH}" "\${DISPATCH_AT}")
                                 echo "\${RUN_ID}" > gh_run_id.txt
 
-                                pmm-qa/.github/scripts/wait-for-gh-run-completion.sh "percona/pmm-qa" "\${RUN_ID}"
+                                pmm/testing/scripts/ci/wait-for-gh-run-completion.sh "percona/pmm" "\${RUN_ID}"
                             """
                         }
                         ghVerdict = 'SUCCESS'
@@ -432,10 +431,10 @@ timestamps {
                         ghVerdict = 'FAILURE'
                     } finally {
                         if (fileExists('gh_run_id.txt')) {
-                            ghUrl = "https://github.com/percona/pmm-qa/actions/runs/" + readFile('gh_run_id.txt').trim()
+                            ghUrl = "https://github.com/percona/pmm/actions/runs/" + readFile('gh_run_id.txt').trim()
                         }
                         results['github nightly-test-suite'] = [
-                            job   : 'nightly-test-suite.yml',
+                            job   : 'qa-nightly-test-suite.yml',
                             url   : ghUrl,
                             result: ghVerdict,
                         ]
@@ -515,10 +514,10 @@ timestamps {
             currentBuild.result = 'UNSTABLE'
         }
 
-        // The nightly report page (pmm-qa gh-pages): every lane of every night,
+        // The nightly report page (percona/pmm gh-pages): every lane of every night,
         // which the Investigator then annotates with its verdicts.
         def reportId = "jenkins-${currentBuild.number}"
-        def reportUrl = "https://percona.github.io/pmm-qa/nightly/#run=${reportId}"
+        def reportUrl = "https://percona.github.io/pmm/nightly/#run=${reportId}"
         node(params.USE_ONDEMAND ? 'cli-ondemand' : 'cli') {
             try {
                 writeFile file: 'results.json', text: new JsonBuilder(results).toString()
@@ -527,10 +526,10 @@ timestamps {
                         sh '''
                             set -euo pipefail
                             git clone --depth 1 --single-branch --branch "${PMM_QA_GIT_BRANCH}" \
-                                https://github.com/percona/pmm-qa.git pmm-qa
-                            pmm-qa/nightly/ci/build_report.sh results.json > report.json
-                            export PAGES_REMOTE="https://x-access-token:${GH_TOKEN}@github.com/percona/pmm-qa.git"
-                            pmm-qa/nightly/ci/publish_report.sh report.json
+                                https://github.com/percona/pmm.git pmm
+                            pmm/testing/pages/nightly/ci/build_report.sh results.json > report.json
+                            export PAGES_REMOTE="https://x-access-token:${GH_TOKEN}@github.com/percona/pmm.git"
+                            pmm/testing/pages/nightly/ci/publish_report.sh report.json
                             jq -r '"\\(.jobs | map(select(.result == "failure" or .result == "cancelled" or .result == "timed_out")) | length) failed of \\(.jobs | map(select(.result != "skipped")) | length) jobs"' \
                                 report.json > job-count.txt
                             # The Investigator is fired below for every red group; claim them so
@@ -539,7 +538,7 @@ timestamps {
                                 .jobs | map(select(.result == "failure" or .result == "cancelled" or .result == "timed_out") | .group) | unique[]
                                 | {by: "Investigator routine", at: $at, suites: [.]}]}' report.json > claims.json
                             if [ "${PMM_QA_GIT_BRANCH}" = main ] && [ "$(jq '.claims | length' claims.json)" -gt 0 ]; then
-                                pmm-qa/nightly/ci/publish_report.sh claims.json
+                                pmm/testing/pages/nightly/ci/publish_report.sh claims.json
                             fi
                         '''
                     }
@@ -576,10 +575,10 @@ timestamps {
                               "Build: ${env.BUILD_URL}\n" +
                               "Nightly report: ${reportUrl} (run_id ${reportId})\n\n" + failed.join('\n') +
                               "\n\nWhen you finish, publish each root cause to the nightly report, one call per cause, " +
-                              "from a percona/pmm-qa checkout:\n" +
-                              "  nightly/ci/finding.sh ${reportId} \"Investigator routine\" \"<test bug|setup bug|product bug|unstable>\" " +
+                              "from a percona/pmm checkout:\n" +
+                              "  testing/pages/nightly/ci/finding.sh ${reportId} \"Investigator routine\" \"<test bug|setup bug|product bug|unstable>\" " +
                               "\"<one-sentence summary>\" <green re-run URL for unstable, fix PR for setup bug, else fix PR, Jira URL or -> \"<group>\" [\"<group>\" ...]\n" +
-                              "Each job's group is in https://percona.github.io/pmm-qa/nightly/reports/${reportId}.json." +
+                              "Each job's group is in https://percona.github.io/pmm/nightly/reports/${reportId}.json." +
                               (isRc ? "\n\nThis is PMM ${version} RC testing. When every finding is published, post exactly this one line, " +
                                       "nothing else, with \"\${CLAUDE_PLUGIN_ROOT}/scripts/slack-bot.sh\" post '#qa-automation' -\n" +
                                       "  PMM ${version} RC investigation finished: <N> test bug, <N> setup bug, <N> product bug, " +

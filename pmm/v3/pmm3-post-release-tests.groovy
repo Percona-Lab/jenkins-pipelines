@@ -22,7 +22,7 @@ library changelog: false, identifier: 'v3lib@master', retriever: modernSCM(
 //   Docker upgrade       waits for the release in the PROD Version Service, checks it, then
 //                        previous -> latest upgrade with the @post-release specs run before it
 //   Helm                 waits for the pmm and pmm-ha charts that ship the release, then
-//                        k8s/helm-post-release.bats from pmm-qa on minikube
+//                        testing/k8s/helm-post-release.bats from percona/pmm on minikube
 //   HA                   unless RUN_HA is unchecked: waits for the same charts, then two
 //                        pmm3-ha-upgrade-tests builds on CLUSTER_TYPE: the released pmm-ha
 //                        chart installed, and the previous release's chart upgraded to it
@@ -151,7 +151,7 @@ pipeline {
             name: 'PMM_VERSION')
         string(
             defaultValue: 'main',
-            description: 'pmm-qa git branch.',
+            description: 'Branch of percona/pmm to take testing/ from.',
             name: 'PMM_QA_GIT_BRANCH')
         booleanParam(
             defaultValue: true,
@@ -465,10 +465,10 @@ ENDSSH
                                 stage('Prepare') {
                                     steps {
                                         sh '''
-                                            sudo rm -rf /srv/pmm-qa || :
-                                            sudo mkdir -p /srv/pmm-qa
-                                            pushd /srv/pmm-qa
-                                                sudo git clone --single-branch --branch ${PMM_QA_GIT_BRANCH} https://github.com/percona/pmm-qa.git .
+                                            sudo rm -rf /srv/pmm || :
+                                            sudo mkdir -p /srv/pmm
+                                            pushd /srv/pmm
+                                                sudo git clone --depth 1 --single-branch --branch ${PMM_QA_GIT_BRANCH} https://github.com/percona/pmm.git .
                                                 sudo chown -R ec2-user:ec2-user .
                                             popd
                                             sudo ln -s /usr/bin/chromium-browser /usr/bin/chromium || :
@@ -513,7 +513,7 @@ ENDSSH
                                 stage('Install dependencies') {
                                     steps {
                                         sh '''
-                                            pushd /srv/pmm-qa/e2e_tests
+                                            pushd /srv/pmm/testing/e2e
                                                 npm ci
                                                 npx playwright install chromium
                                             popd
@@ -523,7 +523,7 @@ ENDSSH
                                 stage('Run pre-upgrade post-release tests') {
                                     steps {
                                         sh '''
-                                            pushd /srv/pmm-qa/e2e_tests
+                                            pushd /srv/pmm/testing/e2e
                                                 export CI=true
                                                 npx playwright test --grep "@post-release|@downloads"
                                             popd
@@ -551,7 +551,7 @@ ENDSSH
                                             curl --insecure ${PMM_URL}/logs.zip --output logs.zip || true
                                         fi
                                         docker exec pmm-server cat /srv/logs/pmm-managed.log > pmm-managed-full.log || true
-                                        tar -zcvf playwright-report.tar.gz /srv/pmm-qa/e2e_tests/playwright-report || true
+                                        tar -zcvf playwright-report.tar.gz /srv/pmm/testing/e2e/playwright-report || true
                                     '''
                                     archiveArtifacts artifacts: 'logs.zip', allowEmptyArchive: true
                                     archiveArtifacts artifacts: 'pmm-managed-full.log', allowEmptyArchive: true
@@ -580,13 +580,18 @@ ENDSSH
                             }
                             steps {
                                 deleteDir()
-                                dir('pmm-qa') {
-                                    git poll: false, branch: params.PMM_QA_GIT_BRANCH, url: 'https://github.com/percona/pmm-qa.git'
+                                dir('pmm') {
+                                    checkout poll: false, scm: [
+                                        $class: 'GitSCM',
+                                        branches: [[name: params.PMM_QA_GIT_BRANCH]],
+                                        userRemoteConfigs: [[url: 'https://github.com/percona/pmm.git']],
+                                        extensions: [[$class: 'CloneOption', shallow: true, depth: 1]],
+                                    ]
                                 }
                                 sh '''
                                     git clone --depth 1 https://github.com/bats-core/bats-core.git bats-core
 
-                                    cd pmm-qa/k8s
+                                    cd pmm/testing/k8s
                                     ./setup_bats_libs.sh
                                     bash -x ./install_k8s_tools.sh --kubectl --helm --minikube --sudo
 

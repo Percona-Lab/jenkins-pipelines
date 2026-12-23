@@ -133,7 +133,7 @@ pipeline {
         )
         string(
             defaultValue: 'main',
-            description: 'Tag/Branch for pmm-qa repository',
+            description: 'Tag/Branch of percona/pmm to take testing/ from',
             name: 'PMM_QA_GIT_BRANCH'
         )
         booleanParam(
@@ -318,15 +318,15 @@ pipeline {
 
                         docker network create pmm-qa || true
 
-                        sudo rm -rf /srv/pmm-qa
-                        sudo mkdir -p /srv/pmm-qa
-                        pushd /srv/pmm-qa
-                            sudo git clone --single-branch --branch ${PMM_QA_GIT_BRANCH} https://github.com/percona/pmm-qa.git .
+                        sudo rm -rf /srv/pmm
+                        sudo mkdir -p /srv/pmm
+                        pushd /srv/pmm
+                            sudo git clone --depth 1 --single-branch --branch ${PMM_QA_GIT_BRANCH} https://github.com/percona/pmm.git .
                         popd
 
-                        sudo chown ec2-user -R /srv/pmm-qa
+                        sudo chown ec2-user -R /srv/pmm
 
-                        pushd /srv/pmm-qa/qa-integration/pmm_qa
+                        pushd /srv/pmm/testing/qa-integration/pmm_qa
                             echo "Setting docker based PMM clients"
 
                             # pmm-framework needs this value as-is; changing it installs nothing
