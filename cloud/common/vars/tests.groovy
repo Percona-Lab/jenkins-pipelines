@@ -457,11 +457,79 @@ List loadTestNames(String testList, String testSuite, Map opts = [:]) {
         return records
     }
 
+    if (opts.operator == 'pg') {
+        return pgTestNames(testSuite, opts)
+    }
+
     if (testSuite?.endsWith('.csv')) {
         return csvTestNames(testSuite)
     }
 
     return selectedTestNames(testSuite, opts)
+}
+
+// PG branches with e2e-tests/select-tests.sh pick tests from e2e-tests/tests.yaml (CLOUD-1015);
+// older release branches have only the run-<suite>.csv files. TEST_SUITE may be a suite name
+// (release) or a csv name (run-release.csv): both work on both kinds of branch.
+// tests.yaml has no community suite: community images run the release suite with their image skips.
+List pgTestNames(String testSuite, Map opts) {
+    def suite = (testSuite ?: 'release').replaceFirst(/^run-/, '').replaceFirst(/\.csv$/, '')
+
+    if (!fileExists('source/e2e-tests/select-tests.sh')) {
+        def csvName = "run-${suite}.csv"
+        if (!fileExists("source/e2e-tests/${csvName}")) {
+            error("Test suite '${testSuite}' not found: this branch has no e2e-tests/select-tests.sh and no e2e-tests/${csvName}")
+        }
+        return csvTestNames(csvName)
+    }
+
+    def community = suite == 'community'
+    def args = ['list', '--suite', community ? 'release' : suite, '--format', 'lines']
+    if (opts.platform) {
+        args += ['--platform', opts.platform]
+    }
+    if (opts.arch?.toLowerCase() == 'arm64') {
+        args += ['--arch', 'arm64']
+    }
+    if (opts.ubiVersion) {
+        args += ['--ubi', opts.ubiVersion]
+    }
+    def image = pgImage(opts.pillarVersion, community)
+    if (image) {
+        args += ['--image', image]
+    }
+
+    echo "Selecting tests: e2e-tests/select-tests.sh ${args.join(' ')}"
+    def output = sh(
+        script: """
+            set -o pipefail
+            if ! yq --version 2>/dev/null | grep -q 'mikefarah.* v4'; then
+                echo "e2e-tests/select-tests.sh needs mikefarah yq v4, found: \$(yq --version 2>&1 || echo none)" >&2
+                exit 1
+            fi
+            cd source
+            bash e2e-tests/select-tests.sh ${args.collect { "'${it}'" }.join(' ')}
+        """,
+        returnStdout: true
+    ).trim()
+
+    def names = output.split('\n').findAll { it.trim() }
+    if (!names) {
+        error("e2e-tests/select-tests.sh returned no tests for: ${args.join(' ')}")
+    }
+    return names
+}
+
+// The --image value of select-tests.sh: the release pillar ('16', '16-postgis', '16-community'),
+// which also sets the PostgreSQL version. The community suite forces community images:
+// '16' -> '16-community', 'none' -> 'community'. 'none' or empty otherwise -> ''.
+String pgImage(String pillarVersion, boolean community) {
+    def pillar = (pillarVersion ?: '').toLowerCase()
+    def major = pillar.tokenize('-')[0] ?: ''
+    if (!major.isInteger()) {
+        return community ? 'community' : ''
+    }
+    return community ? "${major}-community" : pillar
 }
 
 List loadTestList(String testList, String testSuite, Map opts = [:]) {
@@ -483,8 +551,13 @@ List loadTestList(String testList, String testSuite, Map opts = [:]) {
 }
 
 void initTestRun(Map testVariables, Map config) {
+    def isPg = testVariables.operator == 'pg'
     testVariables.tests = loadTestList(config.testList, config.testSuite, [
-        platform      : selectTestsPlatform(testVariables),
+        operator      : testVariables.operator,
+        // select-tests.sh takes the architecture as its own option; select_tests.py wants gke-arm64.
+        platform      : isPg ? testVariables.platform : selectTestsPlatform(testVariables),
+        arch          : testVariables.platform_arch,
+        ubiVersion    : testVariables.ubi_version,
         clusterWide   : testVariables.cluster_wide,
         pillarVersion : testVariables.pillar_version,
         imageMongod   : testVariables.images?.IMAGE_MONGOD
