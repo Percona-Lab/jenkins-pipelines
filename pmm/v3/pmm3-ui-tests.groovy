@@ -126,7 +126,7 @@ pipeline {
             name: 'USE_ONDEMAND')
         string(
             defaultValue: 'main',
-            description: 'Tag/Branch for pmm-qa repository',
+            description: 'Tag/Branch of percona/pmm to take testing/ from',
             name: 'PMM_QA_GIT_BRANCH')
         string(
             defaultValue: '',
@@ -206,7 +206,7 @@ pipeline {
                 checkout poll: false, scm: [
                     $class: 'GitSCM',
                     branches: [[name: PMM_QA_GIT_BRANCH]],
-                    userRemoteConfigs: [[url: 'https://github.com/percona/pmm-qa.git']],
+                    userRemoteConfigs: [[url: 'https://github.com/percona/pmm.git']],
                     extensions: [[$class: 'CloneOption', shallow: true, depth: 1]],
                 ]
             }
@@ -224,12 +224,7 @@ pipeline {
                 stage('Setup Server Instance') {
                     steps {
                         script {
-                            // pmm-qa branches older than percona/pmm-qa#1866 keep these files in codeceptjs-e2e
-                            env.UI_ENV_DIR = sh(returnStdout: true, script: '''
-                                UI_ENV_DIR=qa-integration/ui-tests-env
-                                [ -d "$UI_ENV_DIR" ] || UI_ENV_DIR=codeceptjs-e2e
-                                echo "$UI_ENV_DIR"
-                            ''').trim()
+                            env.UI_ENV_DIR = 'testing/qa-integration/ui-tests-env'
                         }
                         withCredentials([aws(accessKeyVariable: 'AWS_ACCESS_KEY_ID', credentialsId: 'AMI/OVF', secretKeyVariable: 'AWS_SECRET_ACCESS_KEY')]) {
                             dir(env.UI_ENV_DIR) {
@@ -286,12 +281,12 @@ pipeline {
                             export PMM_CLIENT_VERSION="3-dev-latest"
                         fi
 
-                        sudo rm -rf /srv/pmm-qa
-                        sudo mkdir -p /srv/pmm-qa
-                        sudo rsync -a ${WORKSPACE}/ /srv/pmm-qa/
-                        sudo chown -R ec2-user:ec2-user /srv/pmm-qa
+                        sudo rm -rf /srv/pmm
+                        sudo mkdir -p /srv/pmm
+                        sudo rsync -a ${WORKSPACE}/ /srv/pmm/
+                        sudo chown -R ec2-user:ec2-user /srv/pmm
 
-                        pushd /srv/pmm-qa/qa-integration/pmm_qa
+                        pushd /srv/pmm/testing/qa-integration/pmm_qa
                             echo "Setting docker based PMM clients"
 
                             ./pmm-framework/pmm-framework \
@@ -319,9 +314,9 @@ pipeline {
             steps {
                 sh '''
                     docker rm -f webhookd || true
-                    docker compose -f e2e_tests/docker-compose.yml up -d --no-deps webhookd
+                    docker compose -f testing/e2e/docker-compose.yml up -d --no-deps webhookd
                 '''
-                dir('e2e_tests') {
+                dir('testing/e2e') {
                     sh '''
                         npm ci
                         npx playwright install chromium
@@ -352,7 +347,7 @@ pipeline {
                 sudo chown -R ec2-user:ec2-user . || true
             '''
             script {
-                env.PATH_TO_REPORT_RESULTS = 'e2e_tests/output/junit.xml'
+                env.PATH_TO_REPORT_RESULTS = 'testing/e2e/output/junit.xml'
                 archiveArtifacts artifacts: 'pmm-managed-full.log'
                 archiveArtifacts artifacts: 'pmm-agent-full.log'
                 archiveArtifacts artifacts: 'logs.zip'

@@ -8,7 +8,7 @@ def devVersion = httpRequest("https://raw.githubusercontent.com/Percona-Lab/pmm-
 properties([
     buildDiscarder(logRotator(numToKeepStr: '30')),
     parameters([
-        string(defaultValue: 'main', description: 'Tag/Branch for pmm-qa repository', name: 'GIT_BRANCH', trim: true),
+        string(defaultValue: 'main', description: 'Tag/Branch of percona/pmm to take testing/ from', name: 'GIT_BRANCH', trim: true),
         string(defaultValue: 'perconalab/pmm-server:3-dev-latest', description: 'PMM Server docker container version (image-name:version-tag)', name: 'DOCKER_VERSION', trim: true),
         choice(choices: ['amd64', 'arm64'], description: 'Architecture of the PMM server staging VM', name: 'SERVER_ARCH'),
         string(defaultValue: devVersion, description: 'Version the client is expected to report, e.g. 3.10.0. Defaults to the dev version, matching the DOCKER_VERSION default above.', name: 'PMM_VERSION', trim: true),
@@ -84,16 +84,21 @@ def setupUbuntu() {
 
 def runPlaybook() {
     deleteDir()
-    git poll: false, branch: params.GIT_BRANCH, url: 'https://github.com/percona/pmm-qa'
+    checkout poll: false, scm: [
+        $class: 'GitSCM',
+        branches: [[name: params.GIT_BRANCH]],
+        userRemoteConfigs: [[url: 'https://github.com/percona/pmm.git']],
+        extensions: [[$class: 'CloneOption', shallow: true, depth: 1]],
+    ]
     sh """
         export install_repo=${params.INSTALL_REPO}
         export TARBALL_LINK=${params.TARBALL}
-        ls package_tests/
+        ls testing/package/
         ansible-playbook \
         -vvvvv \
         --connection=local \
         --inventory 127.0.0.1, \
-        --limit 127.0.0.1 package_tests/${params.TESTS}.yml
+        --limit 127.0.0.1 testing/package/${params.TESTS}.yml
     """
 }
 

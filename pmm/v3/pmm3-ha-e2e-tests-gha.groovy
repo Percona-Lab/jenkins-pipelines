@@ -77,7 +77,7 @@ pipeline {
     parameters {
         string(
             defaultValue: 'main',
-            description: 'Tag/Branch for pmm-qa repository',
+            description: 'Tag/Branch of percona/pmm to take testing/ from',
             name: 'PMM_QA_GIT_BRANCH')
         string(
             defaultValue: 'perconalab/pmm-server:3-dev-latest',
@@ -130,19 +130,19 @@ pipeline {
                 checkout poll: false, scm: [
                     $class: 'GitSCM',
                     branches: [[name: PMM_QA_GIT_BRANCH]],
-                    userRemoteConfigs: [[url: 'https://github.com/percona/pmm-qa.git']],
+                    userRemoteConfigs: [[url: 'https://github.com/percona/pmm.git']],
                     extensions: [[$class: 'CloneOption', shallow: true, depth: 1]],
                 ]
                 sh '''
-                    sudo rm -rf /srv/pmm-qa || :
-                    sudo mkdir -p /srv/pmm-qa
-                    sudo rsync -a ${WORKSPACE}/ /srv/pmm-qa/
-                    sudo chown -R ec2-user:ec2-user /srv/pmm-qa
+                    sudo rm -rf /srv/pmm || :
+                    sudo mkdir -p /srv/pmm
+                    sudo rsync -a ${WORKSPACE}/ /srv/pmm/
+                    sudo chown -R ec2-user:ec2-user /srv/pmm
 
                     sudo ln -s /usr/bin/chromium-browser /usr/bin/chromium || :
 
                     # kubectl is needed to reach the HA cluster with the copied kubeconfig
-                    bash -x /srv/pmm-qa/k8s/install_k8s_tools.sh --kubectl --sudo
+                    bash -x /srv/pmm/testing/k8s/install_k8s_tools.sh --kubectl --sudo
                     kubectl version --client
                 '''
             }
@@ -231,12 +231,12 @@ pipeline {
                         export PMM_CLIENT_VERSION="3-dev-latest"
                     fi
 
-                    sudo rm -rf /srv/pmm-qa
-                    sudo mkdir -p /srv/pmm-qa
-                    sudo rsync -a ${WORKSPACE}/ /srv/pmm-qa/
-                    sudo chown -R ec2-user:ec2-user /srv/pmm-qa
+                    sudo rm -rf /srv/pmm
+                    sudo mkdir -p /srv/pmm
+                    sudo rsync -a ${WORKSPACE}/ /srv/pmm/
+                    sudo chown -R ec2-user:ec2-user /srv/pmm
 
-                    pushd /srv/pmm-qa/qa-integration/pmm_qa
+                    pushd /srv/pmm/testing/qa-integration/pmm_qa
                         echo "Setting docker based PMM clients"
 
                         ./pmm-framework/pmm-framework \
@@ -250,7 +250,7 @@ pipeline {
         stage('Install dependencies') {
             steps {
                 sh '''
-                    pushd /srv/pmm-qa/e2e_tests
+                    pushd /srv/pmm/testing/e2e
                         npm ci
                         npx playwright install chromium
                     popd
@@ -263,7 +263,7 @@ pipeline {
             }
             steps {
                 sh '''
-                    pushd /srv/pmm-qa/e2e_tests
+                    pushd /srv/pmm/testing/e2e
                         export CI=true
                         export CHROMIUM_PATH=/usr/bin/chromium
                         npx playwright test --grep "${TAGS_FOR_TESTS}"
@@ -278,12 +278,12 @@ pipeline {
                 if [ -n "${PMM_URL:-}" ]; then
                     curl --insecure ${PMM_URL}/logs.zip --output logs.zip || true
                 fi
-                tar -zcvf playwright-report.tar.gz -C /srv/pmm-qa/e2e_tests playwright-report || true
+                tar -zcvf playwright-report.tar.gz -C /srv/pmm/testing/e2e playwright-report || true
 
-                # The suite runs out of /srv/pmm-qa, but the junit step globs
+                # The suite runs out of /srv/pmm, but the junit step globs
                 # relative to the workspace, so the report has to come back here.
                 mkdir -p ${WORKSPACE}/output
-                cp /srv/pmm-qa/e2e_tests/output/junit.xml ${WORKSPACE}/output/ || true
+                cp /srv/pmm/testing/e2e/output/junit.xml ${WORKSPACE}/output/ || true
             '''
             archiveArtifacts artifacts: 'logs.zip', allowEmptyArchive: true
             archiveArtifacts artifacts: 'playwright-report.tar.gz', allowEmptyArchive: true

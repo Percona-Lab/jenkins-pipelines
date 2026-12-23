@@ -24,11 +24,11 @@ pipeline {
             name: 'DAYS')
         string(
             defaultValue: 'main',
-            description: 'Tag/Branch for pmm-qa repository',
+            description: 'Tag/Branch of percona/pmm to take testing/ from',
             name: 'PMM_QA_GIT_BRANCH')
         string(
             defaultValue: '',
-            description: 'Commit hash for pmm-qa branch',
+            description: 'Commit hash on that branch',
             name: 'PMM_QA_GIT_COMMIT_HASH')
         string(
             defaultValue: '',
@@ -222,9 +222,9 @@ pipeline {
 
                             curl -L -s https://github.com/docker/compose/releases/latest/download/docker-compose-linux-x86_64 | sudo tee /usr/bin/docker-compose > /dev/null
                             sudo chmod +x /usr/bin/docker-compose
-                            sudo mkdir -p /srv/pmm-qa || :
-                            pushd /srv/pmm-qa
-                                sudo git clone --single-branch --branch ${PMM_QA_GIT_BRANCH} https://github.com/percona/pmm-qa.git .
+                            sudo mkdir -p /srv/pmm || :
+                            pushd /srv/pmm
+                                sudo git clone --filter=blob:none --single-branch --branch ${PMM_QA_GIT_BRANCH} https://github.com/percona/pmm.git .
                                 sudo git checkout ${PMM_QA_GIT_COMMIT_HASH}
                                 sudo curl -O https://raw.githubusercontent.com/Percona-QA/percona-qa/master/get_download_link.sh
                                 sudo chmod 755 get_download_link.sh

@@ -15,7 +15,7 @@
 // RUN_UPGRADE=false stops after step 2 and runs HA_TAGS on the released cluster: a
 // check of the released install alone. pmm3-post-release-testing runs it both ways.
 //
-// Every helm step is k8s/install_pmm_ha.sh from pmm-qa, on the branch PMM_QA_GIT_BRANCH
+// Every helm step is testing/k8s/install_pmm_ha.sh from percona/pmm, on the branch PMM_QA_GIT_BRANCH
 // points at; this job only sequences it and runs the tests.
 //
 // The cluster jobs are asked for a bare cluster with DEPLOY_PMM=false; both
@@ -67,7 +67,7 @@ pipeline {
             name: 'USE_ONDEMAND')
         string(
             defaultValue: 'main',
-            description: 'Tag/Branch for pmm-qa repository',
+            description: 'Tag/Branch of percona/pmm to take testing/ from',
             name: 'PMM_QA_GIT_BRANCH')
         choice(
             choices: ['OpenShift', 'EKS'],
@@ -167,18 +167,23 @@ pipeline {
                     currentBuild.description = "HA upgrade on ${params.CLUSTER_TYPE} ${clusterVersion}. ${releasedImage}${target}"
                 }
                 deleteDir()
-                git poll: false, branch: PMM_QA_GIT_BRANCH, url: 'https://github.com/percona/pmm-qa.git'
+                checkout poll: false, scm: [
+                    $class: 'GitSCM',
+                    branches: [[name: PMM_QA_GIT_BRANCH]],
+                    userRemoteConfigs: [[url: 'https://github.com/percona/pmm.git']],
+                    extensions: [[$class: 'CloneOption', shallow: true, depth: 1]],
+                ]
                 sh '''
-                    sudo rm -rf /srv/pmm-qa || :
-                    sudo mkdir -p /srv/pmm-qa
-                    sudo rsync -a ${WORKSPACE}/ /srv/pmm-qa/
-                    sudo chown -R ec2-user:ec2-user /srv/pmm-qa
+                    sudo rm -rf /srv/pmm || :
+                    sudo mkdir -p /srv/pmm
+                    sudo rsync -a ${WORKSPACE}/ /srv/pmm/
+                    sudo chown -R ec2-user:ec2-user /srv/pmm
 
                     sudo ln -s /usr/bin/chromium-browser /usr/bin/chromium || :
 
                     # helm as well as kubectl: install_pmm_ha.sh drives both charts, and
                     # does its OpenShift work through kubectl, so no oc binary is needed.
-                    bash -x /srv/pmm-qa/k8s/install_k8s_tools.sh --kubectl --helm --sudo
+                    bash -x /srv/pmm/testing/k8s/install_k8s_tools.sh --kubectl --helm --sudo
                     kubectl version --client
                     helm version --short
                 '''
@@ -263,7 +268,7 @@ pipeline {
                 script {
                     withEnv(["PMM_ADMIN_PASSWORD=${params.ADMIN_PASSWORD}"]) {
                         sh '''
-                            /srv/pmm-qa/k8s/install_pmm_ha.sh \
+                            /srv/pmm/testing/k8s/install_pmm_ha.sh \
                                 --platform "${PLATFORM}" \
                                 ${RELEASE_DOCKER_VERSION:+--image "${RELEASE_DOCKER_VERSION}"} \
                                 --external-access \
@@ -303,7 +308,7 @@ pipeline {
             }
             steps {
                 sh '''
-                    pushd /srv/pmm-qa/qa-integration/pmm_qa
+                    pushd /srv/pmm/testing/qa-integration/pmm_qa
                         ./pmm-framework/pmm-framework \
                             --parallel \
                             --pmm-server-ip "${PMM_SERVER_ADDRESS}" \
@@ -317,7 +322,7 @@ pipeline {
         stage('Install dependencies') {
             steps {
                 sh '''
-                    pushd /srv/pmm-qa/e2e_tests
+                    pushd /srv/pmm/testing/e2e
                         npm ci
                         npx playwright install chromium
                     popd
@@ -330,7 +335,7 @@ pipeline {
             }
             steps {
                 sh '''
-                    pushd /srv/pmm-qa/e2e_tests
+                    pushd /srv/pmm/testing/e2e
                         export CI=true
                         export CHROMIUM_PATH=/usr/bin/chromium
                         npx playwright test --grep "${PRE_UPGRADE_TAGS}"
@@ -347,7 +352,7 @@ pipeline {
             }
             steps {
                 sh '''
-                    /srv/pmm-qa/k8s/install_pmm_ha.sh \
+                    /srv/pmm/testing/k8s/install_pmm_ha.sh \
                         --platform "${PLATFORM}" \
                         --charts deps \
                         --chart-branch "${HELM_CHART_BRANCH}" \
@@ -365,7 +370,7 @@ pipeline {
             }
             steps {
                 sh '''
-                    pushd /srv/pmm-qa/e2e_tests
+                    pushd /srv/pmm/testing/e2e
                         export CI=true
                         export CHROMIUM_PATH=/usr/bin/chromium
                         npx playwright test --grep "${MID_UPGRADE_TAGS}"
@@ -383,7 +388,7 @@ pipeline {
             steps {
                 withEnv(["PMM_ADMIN_PASSWORD=${params.ADMIN_PASSWORD}"]) {
                     sh '''
-                        /srv/pmm-qa/k8s/install_pmm_ha.sh \
+                        /srv/pmm/testing/k8s/install_pmm_ha.sh \
                             --platform "${PLATFORM}" \
                             --image "${DOCKER_VERSION}" \
                             --chart-branch "${HELM_CHART_BRANCH}" \
@@ -404,7 +409,7 @@ pipeline {
             }
             steps {
                 sh '''
-                    pushd /srv/pmm-qa/e2e_tests
+                    pushd /srv/pmm/testing/e2e
                         export CI=true
                         export CHROMIUM_PATH=/usr/bin/chromium
                         npx playwright test --grep "${POST_UPGRADE_TAGS}"
@@ -421,7 +426,7 @@ pipeline {
             }
             steps {
                 sh '''
-                    pushd /srv/pmm-qa/e2e_tests
+                    pushd /srv/pmm/testing/e2e
                         export CI=true
                         export CHROMIUM_PATH=/usr/bin/chromium
                         npx playwright test --grep "${HA_TAGS}"
@@ -439,12 +444,12 @@ pipeline {
                 if [ -n "${PMM_URL:-}" ]; then
                     curl --insecure ${PMM_URL}/logs.zip --output logs.zip || true
                 fi
-                tar -zcvf playwright-report.tar.gz -C /srv/pmm-qa/e2e_tests playwright-report || true
+                tar -zcvf playwright-report.tar.gz -C /srv/pmm/testing/e2e playwright-report || true
 
-                # The suite runs out of /srv/pmm-qa, but the junit step globs relative
+                # The suite runs out of /srv/pmm, but the junit step globs relative
                 # to the workspace, so the report has to come back here.
                 mkdir -p ${WORKSPACE}/output
-                cp /srv/pmm-qa/e2e_tests/output/junit.xml ${WORKSPACE}/output/ || true
+                cp /srv/pmm/testing/e2e/output/junit.xml ${WORKSPACE}/output/ || true
             '''
             archiveArtifacts artifacts: 'logs.zip', allowEmptyArchive: true
             archiveArtifacts artifacts: 'playwright-report.tar.gz', allowEmptyArchive: true
