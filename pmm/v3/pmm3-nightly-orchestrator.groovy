@@ -609,6 +609,9 @@ timestamps {
                 } finally {
                     deleteDir()
                 }
+                sendPmmEvent('jenkins_nightly', [
+                    result: currentBuild.result, image: serverImage, build: env.BUILD_URL, report: reportUrl, failed: failed.collect { it.toString() }
+                ])
             }
         }
 
