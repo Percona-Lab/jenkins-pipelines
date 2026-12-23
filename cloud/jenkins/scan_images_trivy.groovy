@@ -64,9 +64,7 @@ String getTrivyCveSummary(String reportGlob) {
         return ''
     }
 
-    rows.sort { a, b ->
-        (b.critical <=> a.critical) ?: (b.high <=> a.high) ?: (a.name <=> b.name)
-    }
+    rows = sortCveRows(rows)
 
     int nameWidth = 'IMAGE'.length()
     rows.each { r ->
@@ -82,6 +80,17 @@ String getTrivyCveSummary(String reportGlob) {
 
     String cleanNote = cleanCount > 0 ? "_(${cleanCount} other image(s) had 0 HIGH/CRITICAL CVEs)_\n" : ''
     return "\n*CVEs found:*\n```\n${table}```\n${cleanNote}"
+}
+
+// @NonCPS: a comparator closure in CPS code is not called correctly by sort.
+// Only the sort(Closure) form is allowed by the script sandbox; sort(false, Closure)
+// is rejected, so this sorts the caller's list in place.
+@NonCPS
+List sortCveRows(List rows) {
+    rows.sort { a, b ->
+        (b.critical <=> a.critical) ?: (b.high <=> a.high) ?: (a.name <=> b.name)
+    }
+    return rows
 }
 
 String getClaircoreBomSummary(String reportGlob) {
@@ -295,8 +304,8 @@ EOF
             }
             post {
                 always {
-                    archiveArtifacts artifacts: "trivy-*.xml,claircore-bom-*.txt,scan-failed-*.txt", allowEmptyArchive: true
                     junit allowEmptyResults: true, skipPublishingChecks: true, testResults: "trivy-*.xml"
+                    archiveArtifacts artifacts: "trivy-*.xml,claircore-bom-*.txt,scan-failed-*.txt", allowEmptyArchive: true
                 }
             }
         }
