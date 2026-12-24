@@ -42,7 +42,7 @@
         mv target/percona-xtrabackup-*.tar.gz ./artifacts/
 
         if [[ -f $(ls ./artifacts/percona-xtrabackup-* | head -1) ]]; then
-            until aws s3 sync --no-progress --acl public-read ./artifacts/ s3://pxc-build-cache/${BUILD_TAG}/; do
+            until aws s3 sync --no-progress ./artifacts/ s3://pxc-build-cache/${BUILD_TAG}/; do
                 sleep 5
             done
         else
