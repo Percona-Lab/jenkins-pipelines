@@ -17,4 +17,4 @@
             - 'master'
             wipe-workspace: false
       lightweight-checkout: true
-      script-path: cloud/jenkins/psmdbo_release_bot.groovy
+      script-path: cloud/jenkins/operator_release_bot.groovy

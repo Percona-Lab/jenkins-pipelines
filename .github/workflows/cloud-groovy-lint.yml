@@ -10,6 +10,7 @@ on:
     branches: [master]
     paths:
       - 'cloud/common/**/*.groovy'
+      - 'cloud/jenkins/operator_release_bot.groovy'
       - 'cloud/jenkins/pgo_rancher.groovy'
       - 'cloud/jenkins/psmdbo_*.groovy'
       - 'cloud/jenkins/pso_*.groovy'
@@ -19,6 +20,7 @@ on:
   pull_request:
     paths:
       - 'cloud/common/**/*.groovy'
+      - 'cloud/jenkins/operator_release_bot.groovy'
       - 'cloud/jenkins/pgo_rancher.groovy'
       - 'cloud/jenkins/psmdbo_*.groovy'
       - 'cloud/jenkins/pso_*.groovy'
@@ -56,6 +58,7 @@ jobs:
         run: |
           npx --yes npm-groovy-lint@18.0.0 --failon error \
             cloud/common \
+            cloud/jenkins/operator_release_bot.groovy \
             cloud/jenkins/pgo_rancher.groovy \
             cloud/jenkins/psmdbo_*.groovy \
             cloud/jenkins/pso_*.groovy \
