@@ -270,12 +270,11 @@ pipeline {
                         // Trigger a workflow on GH to run tests
                         sh '''
                             REPO=$(echo $CHANGE_URL | cut -d '/' -f 4-5)
-                            curl --fail -X POST \
+                            curl --fail-with-body -X POST \
                                 -H "Accept: application/vnd.github.v3+json" \
                                 -H "Authorization: token ${GITHUB_API_TOKEN}" \
                                 "https://api.github.com/repos/${REPO}/actions/workflows/pmm-qa-fb-checks.yml/dispatches" \
-                                -d @body.json \
-                                || { echo "FB Tests did not start. If the error above is 422, merge main into this feature build branch."; exit 1; }
+                                -d @body.json
                         '''
                     }
                 }
