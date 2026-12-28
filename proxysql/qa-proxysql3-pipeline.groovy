@@ -42,7 +42,7 @@ pipeline {
             name: 'PAT_TAG',
             trim: true)
        choice(
-            choices: 'PXC96\nPXC84\nPXC80\nPXC57',
+            choices: 'PXC97\nPXC96\nPXC84\nPXC80\nPXC57',
             description: 'PXC version to test proxysql-admin suite',
             name: 'PXC_VERSION')
        choice(

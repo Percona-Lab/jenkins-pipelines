@@ -1,0 +1,18 @@
+- job:
+    name: hetzner-valkey-wolfi
+    project-type: pipeline
+    description: |
+        Release of the Percona Valkey Wolfi images (percona-valkey-wolfi) for one series: build, test, sign,
+        push to perconalab as -wolfi tags, trivy scan of the pushed images, then after approval the same
+        digests are released to percona.
+        Do not edit this job through the web!
+    concurrent: false
+    pipeline-scm:
+      scm:
+        - git:
+            url: https://github.com/Percona-Lab/jenkins-pipelines.git
+            branches:
+            - 'hetzner'
+            wipe-workspace: false
+      lightweight-checkout: true
+      script-path: rel/jenkins/valkey-wolfi.groovy
