@@ -1,5 +1,5 @@
 - job-template:
-    name: pxc-8.x-pipeline-{variant_name}
+    name: pxc-{pxc_series}-pipeline-{variant_name}
     project-type: pipeline
     description: |
         Do not edit this job through the web!
@@ -24,7 +24,7 @@
         description: URL to PXC repository
     - string:
         name: BRANCH
-        default: "8.4"
+        default: '{branch_default}'
         description: Tag/PR/Branch for PXC repository
     - string:
         name: CUSTOM_BUILD_NAME
@@ -32,27 +32,27 @@
         description: Custom string that will be appended to the build name visible in Jenkins
     - string:
         name: PXB_PREV_LTS_VERSION_URL
-        default: "https://downloads.percona.com/downloads/Percona-XtraBackup-8.0/Percona-XtraBackup-8.0.35-31/binary/tarball/percona-xtrabackup-8.0.35-31-Linux-x86_64.glibc2.17-minimal.tar.gz"
+        default: '{pxb_prev_lts_version_url_default}'
         description: PXB package URL pointing to previous LTS version. glibc version will be auto-adjusted by Jenkins script depending on platform. This will be stored in pxc_extra/PXB_PREV_LTS_VERSION_TARGET_DIR
     - string:
         name: PXB_PREV_LTS_VERSION_TARGET_DIR
-        default: "pxb-8.0"
+        default: '{pxb_prev_lts_version_target_dir_default}'
         description: PXB package downloaded from URL will be available to PXC in pxc_extra/PXB_PREV_LTS_VERSION_TARGET_DIR
     - string:
         name: PXB_PREV_VERSION_URL
-        default: "https://downloads.percona.com/downloads/Percona-XtraBackup-innovative-release/Percona-XtraBackup-8.3.0-1/binary/tarball/percona-xtrabackup-8.3.0-1-Linux-x86_64.glibc2.17-minimal.tar.gz"
+        default: '{pxb_prev_version_url_default}'
         description: PXB package URL pointing to previous version. glibc version will be auto-adjusted by Jenkins script depending on platform. This will be stored in pxc_extra/PXB_PREV_VERSION_TARGET_DIR
     - string:
         name: PXB_PREV_VERSION_TARGET_DIR
-        default: "pxb-8.3"
+        default: '{pxb_prev_version_target_dir_default}'
         description: PXB package downloaded from URL will be available to PXC in pxc_extra/PXB_PREV_VERSION_TARGET_DIR
     - string:
         name: PXB_THIS_VERSION_URL
-        default: "https://downloads.percona.com/downloads/Percona-XtraBackup-8.4/Percona-XtraBackup-8.4.0-5/binary/tarball/percona-xtrabackup-8.4.0-5-Linux-x86_64.glibc2.28-minimal.tar.gz"
+        default: '{pxb_this_version_url_default}'
         description: PXB package URL pointing to this version. glibc version will be auto-adjusted by Jenkins script depending on platform. This will be stored in pxc_extra/PXB_THIS_VERSION_TARGET_DIR
     - string:
         name: PXB_THIS_VERSION_TARGET_DIR
-        default: "pxb-8.4"
+        default: '{pxb_this_version_target_dir_default}'
         description: Additional PXB package downloaded from URL will be available to PXC in pxc_extra/PXB_THIS_VERSION_TARGET_DIR
     - choice:
         name: JOB_CMAKE
@@ -167,6 +167,14 @@
 
 - project:
     <<: &parallel_mtr_settings
+        pxc_series: "8.x"
+        branch_default: "8.4"
+        pxb_prev_lts_version_url_default: "https://downloads.percona.com/downloads/Percona-XtraBackup-8.0/Percona-XtraBackup-8.0.35-31/binary/tarball/percona-xtrabackup-8.0.35-31-Linux-x86_64.glibc2.17-minimal.tar.gz"
+        pxb_prev_lts_version_target_dir_default: "pxb-8.0"
+        pxb_prev_version_url_default: "https://downloads.percona.com/downloads/Percona-XtraBackup-innovative-release/Percona-XtraBackup-8.3.0-1/binary/tarball/percona-xtrabackup-8.3.0-1-Linux-x86_64.glibc2.17-minimal.tar.gz"
+        pxb_prev_version_target_dir_default: "pxb-8.3"
+        pxb_this_version_url_default: "https://downloads.percona.com/downloads/Percona-XtraBackup-8.4/Percona-XtraBackup-8.4.0-5/binary/tarball/percona-xtrabackup-8.4.0-5-Linux-x86_64.glibc2.28-minimal.tar.gz"
+        pxb_this_version_target_dir_default: "pxb-8.4"
         cmake_opts_default: "-DWITH_PERCONA_TELEMETRY=ON"
         docker_os_choices:
           - oraclelinux:8
@@ -181,7 +189,6 @@
         cloud_choices:
           - "Hetzner"
           - "AWS"
-          - "Valgrind_docker_host"
         cmake_build_type_choices:
           - Debug
           - RelWithDebInfo
@@ -203,78 +210,110 @@
         worker_1_mtr_suites_default: ""
         mtr_args_default: "--unit-tests-report --big-test --mem --testcase-timeout=120"
         jobs:
-          - pxc-8.x-pipeline-{variant_name}
+          - pxc-{pxc_series}-pipeline-{variant_name}
     name: pxc-8.x-pipeline-parallel-mtr
     variant_name: parallel-mtr
 
 
 # --------------------- Regular build (AI clone) -----------------------
-# Identical to pxc-8.x-pipeline-parallel-mtr above; only the job name
-# (variant_name suffix "-AI") differs. All settings are reused via the
-# &parallel_mtr_settings YAML anchor, so keep them in sync automatically.
+# Same as pxc-8.x-pipeline-parallel-mtr above, except for the job name
+# (variant_name suffix "-AI") and the MTR_ARGS default, which does not raise
+# the testcase timeout. All other settings are reused via the
+# &parallel_mtr_settings YAML anchor, so they stay in sync automatically.
 
 - project:
     <<: *parallel_mtr_settings
     name: pxc-8.x-pipeline-parallel-mtr-AI
     variant_name: parallel-mtr-AI
+    mtr_args_default: "--unit-tests-report --big-test --mem"
 
 
-# ----------------------- ASAN --------------------------------
+# ----------------------- ASAN / Valgrind --------------------------------
 # Same multi-worker setup as pxc-8.x-pipeline-parallel-mtr above (settings
 # reused via the &parallel_mtr_settings YAML anchor). Only the defaults that
-# make this an ASAN job are overridden: the first entry of a choice list is
-# the default.
+# make a job an ASAN or a Valgrind one are overridden: the first entry of a
+# choice list is the default.
+#
+# Each analyzer has one job per PXC series, and the series replaces "8.x" in
+# the job name. Apart from the name, the series differ only by the default
+# branch and the default PXB packages: 8.4 jobs keep the defaults of
+# the regular job, 9.7 jobs take them from &pxc_97_settings.
+# In a merge list the earlier entry wins, so &pxc_97_settings goes first.
+
+# ----------------------- ASAN 8.4 --------------------------------
 
 - project:
-    <<: *parallel_mtr_settings
-    name: pxc-8.x-pipeline-asan
+    <<: &asan_settings
+        <<: *parallel_mtr_settings
+        docker_os_choices: &sanitizer_docker_os_choices
+          - ubuntu:noble
+          - ubuntu:jammy
+          - oraclelinux:8
+          - oraclelinux:9
+          - oraclelinux:10
+          - debian:bullseye
+          - debian:bookworm
+          - debian:trixie
+        mtr_args_default: "--unit-tests-report --big-test --mem --testcase-timeout=120 --retry=0 --retry-failure=0"
+        cmake_build_type_choices:
+          - RelWithDebInfo
+          - Debug
+        analyzer_opts_choices:
+          - -DWITH_ASAN=ON -DWITH_ASAN_SCOPE=ON
+          - -DWITH_ASAN=ON
+          - -DWITH_ASAN=ON -DWITH_ASAN_SCOPE=ON -DWITH_UBSAN=ON
+          - -DWITH_ASAN=ON -DWITH_UBSAN=ON
+    name: pxc-8.4-pipeline-asan
+    pxc_series: "8.4"
     variant_name: asan
-    docker_os_choices: &sanitizer_docker_os_choices
-      - ubuntu:noble
-      - ubuntu:jammy
-      - oraclelinux:8
-      - oraclelinux:9
-      - oraclelinux:10
-      - debian:bullseye
-      - debian:bookworm
-      - debian:trixie
-    mtr_args_default: "--unit-tests-report --big-test --mem --testcase-timeout=120 --retry=0 --retry-failure=0"
-    cmake_build_type_choices:
-      - RelWithDebInfo
-      - Debug
-    analyzer_opts_choices:
-      - -DWITH_ASAN=ON -DWITH_ASAN_SCOPE=ON
-      - -DWITH_ASAN=ON
-      - -DWITH_ASAN=ON -DWITH_ASAN_SCOPE=ON -DWITH_UBSAN=ON
-      - -DWITH_ASAN=ON -DWITH_UBSAN=ON
-      - -DWITH_UBSAN=ON
-      - -DWITH_MSAN=ON
-      - -DWITH_VALGRIND=ON
-      -
 
 
-# ----------------------- Valgrind --------------------------------
-# Same multi-worker setup as pxc-8.x-pipeline-parallel-mtr above (settings
-# reused via the &parallel_mtr_settings YAML anchor). Only the defaults that
-# make this a Valgrind job are overridden: the first entry of a choice list is
-# the default.
+# ----------------------- ASAN 9.7 --------------------------------
 
 - project:
-    <<: *parallel_mtr_settings
-    name: pxc-8.x-pipeline-valgrind
+    <<:
+      - &pxc_97_settings
+        pxc_series: "9.7"
+        branch_default: "9.7"
+        pxb_prev_lts_version_url_default: "https://downloads.percona.com/downloads/Percona-XtraBackup-8.4/Percona-XtraBackup-8.4.0-8/binary/tarball/percona-xtrabackup-8.4.0-8-Linux-x86_64.glibc2.28-minimal.tar.gz"
+        pxb_prev_lts_version_target_dir_default: "pxb-8.4"
+        # Not a mistake: the previous-version slot holds the same PXB 9.7
+        # package as the this-version slot. The directory still has to be
+        # named pxb-9.6, because that is where the PXC 9.7 SST script looks
+        # for the previous-version PXB. The script does not verify the
+        # version of the PXB found there.
+        pxb_prev_version_url_default: "https://downloads.percona.com/downloads/Percona-XtraBackup-9.7/Percona-XtraBackup-9.7.2-3/binary/tarball/percona-xtrabackup-9.7.2-3-Linux-x86_64.glibc2.28-minimal.tar.gz"
+        pxb_prev_version_target_dir_default: "pxb-9.6"
+        pxb_this_version_url_default: "https://downloads.percona.com/downloads/Percona-XtraBackup-9.7/Percona-XtraBackup-9.7.2-3/binary/tarball/percona-xtrabackup-9.7.2-3-Linux-x86_64.glibc2.28-minimal.tar.gz"
+        pxb_this_version_target_dir_default: "pxb-9.7"
+      - *asan_settings
+    name: pxc-9.7-pipeline-asan
+    variant_name: asan
+
+
+# ----------------------- Valgrind 8.4 --------------------------------
+
+- project:
+    <<: &valgrind_settings
+        <<: *parallel_mtr_settings
+        cmake_opts_default: '-DWITH_PERCONA_TELEMETRY=ON -DCMAKE_CXX_FLAGS_RELWITHDEBINFO="-O1 -g"'
+        docker_os_choices: *sanitizer_docker_os_choices
+        mtr_args_default: "--unit-tests-report --big-test --mem --retry=0 --retry-failure=0"
+        cmake_build_type_choices:
+          - RelWithDebInfo
+          - Debug
+        analyzer_opts_choices:
+          - -DWITH_VALGRIND=ON
+    name: pxc-8.4-pipeline-valgrind
+    pxc_series: "8.4"
     variant_name: valgrind
-    cmake_opts_default: '-DWITH_PERCONA_TELEMETRY=ON -DCMAKE_CXX_FLAGS_RELWITHDEBINFO="-O1 -g"'
-    docker_os_choices: *sanitizer_docker_os_choices
-    mtr_args_default: "--unit-tests-report --big-test --mem --retry=0 --retry-failure=0"
-    cmake_build_type_choices:
-      - RelWithDebInfo
-      - Debug
-    analyzer_opts_choices:
-      - -DWITH_VALGRIND=ON
-      - -DWITH_ASAN=ON -DWITH_ASAN_SCOPE=ON
-      - -DWITH_ASAN=ON
-      - -DWITH_ASAN=ON -DWITH_ASAN_SCOPE=ON -DWITH_UBSAN=ON
-      - -DWITH_ASAN=ON -DWITH_UBSAN=ON
-      - -DWITH_UBSAN=ON
-      - -DWITH_MSAN=ON
-      -
+
+
+# ----------------------- Valgrind 9.7 --------------------------------
+
+- project:
+    <<:
+      - *pxc_97_settings
+      - *valgrind_settings
+    name: pxc-9.7-pipeline-valgrind
+    variant_name: valgrind

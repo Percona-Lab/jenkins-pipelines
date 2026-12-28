@@ -539,9 +539,7 @@ if (
 if (params.ANALYZER_OPTS.contains('-DWITH_VALGRIND=ON'))
     { PIPELINE_TIMEOUT = 144 }
 
-// Default: each job reruns itself. The Valgrind cloud branch below
-// overrides this to target pxc-8.x-pipeline-valgrind (the only PXC job
-// reachable on the as-1015cs-tnr/PS Jenkins).
+// Each job reruns itself.
 JOB_TO_REBUILD = env.JOB_NAME
 
 if (params.CLOUD == 'Hetzner') {
@@ -550,12 +548,6 @@ if (params.CLOUD == 'Hetzner') {
 } else if (params.CLOUD == 'AWS') {
     LABEL = 'docker-32gb'
     MICRO_LABEL = 'micro-amazon'
-} else if (params.CLOUD == 'Valgrind_docker_host') {
-    LABEL = 'as-1015cs-tnr'
-    MICRO_LABEL = 'launcher-x64'
-    // OK, this is hack to access AWS from as-1015cs-tnr which uses PS (not PXC) jenkins
-    AWS_CREDENTIALS_ID = 'c8b933cd-b8ca-41d5-b639-33fe763d3f68'
-    JOB_TO_REBUILD = 'pxc-8.x-pipeline-valgrind'
 } else {
     // by default fallback to AWS
     LABEL = 'docker-32gb'
