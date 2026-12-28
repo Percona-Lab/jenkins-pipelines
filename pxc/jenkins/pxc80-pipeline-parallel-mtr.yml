@@ -201,7 +201,7 @@
           - "galera_only"
           - "skip_mtr"
         worker_1_mtr_suites_default: ""
-        mtr_args_default: "--unit-tests-report --big-test --mem"
+        mtr_args_default: "--unit-tests-report --big-test --mem --testcase-timeout=120"
         jobs:
           - pxc-8.x-pipeline-{variant_name}
     name: pxc-8.x-pipeline-parallel-mtr
@@ -220,69 +220,52 @@
 
 
 # ----------------------- ASAN --------------------------------
+# Same multi-worker setup as pxc-8.x-pipeline-parallel-mtr above (settings
+# reused via the &parallel_mtr_settings YAML anchor). Only the defaults that
+# make this an ASAN job are overridden: the first entry of a choice list is
+# the default.
 
 - project:
+    <<: *parallel_mtr_settings
     name: pxc-8.x-pipeline-asan
     variant_name: asan
-    cmake_opts_default: "-DWITH_PERCONA_TELEMETRY=ON"
-    docker_os_choices:
+    docker_os_choices: &sanitizer_docker_os_choices
       - ubuntu:noble
-      - centos:7
+      - ubuntu:jammy
       - oraclelinux:8
       - oraclelinux:9
-      - ubuntu:focal
-      - ubuntu:jammy
+      - oraclelinux:10
       - debian:bullseye
       - debian:bookworm
-    docker_shm_size_default: "150G"
-    cloud_choices:
-      - "Valgrind_docker_host"
-      - "AWS"
-      - "Hetzner"
+      - debian:trixie
+    mtr_args_default: "--unit-tests-report --big-test --mem --testcase-timeout=120 --retry=0 --retry-failure=0"
     cmake_build_type_choices:
       - RelWithDebInfo
       - Debug
     analyzer_opts_choices:
       - -DWITH_ASAN=ON -DWITH_ASAN_SCOPE=ON
-      - -DWITH_VALGRIND=ON
       - -DWITH_ASAN=ON
       - -DWITH_ASAN=ON -DWITH_ASAN_SCOPE=ON -DWITH_UBSAN=ON
       - -DWITH_ASAN=ON -DWITH_UBSAN=ON
       - -DWITH_UBSAN=ON
       - -DWITH_MSAN=ON
+      - -DWITH_VALGRIND=ON
       -
-    galera_parallel_run_default: "20"
-    full_mtr_choices:
-      - "no"
-      - "yes"
-      - "galera_only"
-      - "skip_mtr"
-    worker_1_mtr_suites_default: "innodb_undo,test_services,audit_null,service_sys_var_registration,connection_control,service_udf_registration,service_status_var_registration,procfs,interactive_utilities,percona-pam-for-mysql,galera_3nodes,galera_nbo,galera_3nodes_nbo,galera_3nodes_sr,galera_encryption,wsrep,galera-x,engines/funcs,innodb,galera_sr,main,rpl,rpl_nogtid,rpl_gtid,galera,parts,group_replication,clone,innodb_gis,stress,perfschema,component_keyring_file,binlog,innodb_fts,sys_vars,innodb_zip,x,gcol,engines/iuds,encryption,federated,funcs_1,auth_sec,binlog_nogtid,binlog_gtid,funcs_2,jp,information_schema,rpl_encryption,sysschema,json,opt_trace,collations,gis,query_rewrite_plugins,test_service_sql_api,secondary_engine,component_audit_log_filter,component_encryption_udf,percona,percona_innodb,component_masking_functions"
-    mtr_args_default: "--mysqld=--innodb_use_native_aio=0 --suite-timeout=600000 --retry-failure=0 --parallel=64"
-    jobs:
-      - pxc-8.x-pipeline-{variant_name}
 
 
 # ----------------------- Valgrind --------------------------------
+# Same multi-worker setup as pxc-8.x-pipeline-parallel-mtr above (settings
+# reused via the &parallel_mtr_settings YAML anchor). Only the defaults that
+# make this a Valgrind job are overridden: the first entry of a choice list is
+# the default.
 
 - project:
+    <<: *parallel_mtr_settings
     name: pxc-8.x-pipeline-valgrind
     variant_name: valgrind
     cmake_opts_default: '-DWITH_PERCONA_TELEMETRY=ON -DCMAKE_CXX_FLAGS_RELWITHDEBINFO="-O1 -g"'
-    docker_os_choices:
-      - ubuntu:noble
-      - centos:7
-      - oraclelinux:8
-      - oraclelinux:9
-      - ubuntu:focal
-      - ubuntu:jammy
-      - debian:bullseye
-      - debian:bookworm
-    docker_shm_size_default: "150G"
-    cloud_choices:
-      - "Valgrind_docker_host"
-      - "AWS"
-      - "Hetzner"
+    docker_os_choices: *sanitizer_docker_os_choices
+    mtr_args_default: "--unit-tests-report --big-test --mem --retry=0 --retry-failure=0"
     cmake_build_type_choices:
       - RelWithDebInfo
       - Debug
@@ -295,13 +278,3 @@
       - -DWITH_UBSAN=ON
       - -DWITH_MSAN=ON
       -
-    galera_parallel_run_default: "25"
-    full_mtr_choices:
-      - "no"
-      - "yes"
-      - "galera_only"
-      - "skip_mtr"
-    worker_1_mtr_suites_default: "innodb_undo,test_services,audit_null,service_sys_var_registration,connection_control,service_udf_registration,service_status_var_registration,procfs,interactive_utilities,percona-pam-for-mysql,galera_3nodes,galera_nbo,galera_3nodes_nbo,galera_3nodes_sr,galera_encryption,wsrep,galera-x,engines/funcs,innodb,galera_sr,main,rpl,rpl_nogtid,rpl_gtid,galera,parts,group_replication,clone,innodb_gis,stress,perfschema,component_keyring_file,binlog,innodb_fts,sys_vars,innodb_zip,x,gcol,engines/iuds,encryption,federated,funcs_1,auth_sec,binlog_nogtid,binlog_gtid,funcs_2,jp,information_schema,rpl_encryption,sysschema,json,opt_trace,collations,gis,query_rewrite_plugins,test_service_sql_api,secondary_engine,component_audit_log_filter,component_encryption_udf,percona,percona_innodb,component_masking_functions"
-    mtr_args_default: "--mysqld=--innodb_use_native_aio=0 --suite-timeout=600000 --retry-failure=0 --parallel=64"
-    jobs:
-      - pxc-8.x-pipeline-{variant_name}
