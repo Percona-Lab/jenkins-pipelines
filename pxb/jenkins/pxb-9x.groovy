@@ -10,8 +10,19 @@ void buildStage(String DOCKER_OS, String STAGE_PARAM) {
       sh """
           set -o xtrace
           mkdir test
+          # GIT_REPO can be either a public (percona-xtrabackup) or a private (percona-xtrabackup-private) repository
+          if echo "${GIT_REPO}" | grep -q -- '-private'; then
+              IS_PRIVATE_REPO=1
+          else
+              IS_PRIVATE_REPO=0
+          fi
           if [ \${FIPSMODE} = "YES" ]; then
-              MYSQL_VERSION_MINOR=\$(curl -s -O \$(echo \${GIT_REPO} | sed -re 's|github.com|raw.githubusercontent.com|; s|\\.git\$||')/\${BRANCH}/MYSQL_VERSION && grep MYSQL_VERSION_MINOR MYSQL_VERSION | awk -F= '{print \$2}')
+              if [ \${IS_PRIVATE_REPO} = 1 ]; then
+                  wget --header="Authorization: token ${TOKEN}" --header="Accept: application/vnd.github.v3.raw" -O MYSQL_VERSION \$(echo ${GIT_REPO} | sed -re 's|github.com|api.github.com/repos|; s|\\.git\$||')/contents/MYSQL_VERSION?ref=${BRANCH}
+              else
+                  curl -s -O \$(echo \${GIT_REPO} | sed -re 's|github.com|raw.githubusercontent.com|; s|\\.git\$||')/\${BRANCH}/MYSQL_VERSION
+              fi
+              MYSQL_VERSION_MINOR=\$(grep MYSQL_VERSION_MINOR MYSQL_VERSION | awk -F= '{print \$2}')
               if [ \${MYSQL_VERSION_MINOR} = "0" ]; then
                   PRO_BRANCH="8.0"
               elif [ \${MYSQL_VERSION_MINOR} = "4" ]; then
@@ -24,7 +35,16 @@ void buildStage(String DOCKER_OS, String STAGE_PARAM) {
                       -o percona-xtrabackup-8.0_builder.sh \
                       "https://api.github.com/repos/percona/percona-xtrabackup-private-build/contents/percona-xtrabackup-8.0_builder.sh?ref=\${PRO_BRANCH}"
           else
-              wget \$(echo ${GIT_REPO} | sed -re 's|github.com|raw.githubusercontent.com|; s|\\.git\$||')/${BRANCH}/storage/innobase/xtrabackup/utils/percona-xtrabackup-8.0_builder.sh -O percona-xtrabackup-8.0_builder.sh
+              if [ \${IS_PRIVATE_REPO} = 1 ]; then
+                  wget --header="Authorization: token ${TOKEN}" --header="Accept: application/vnd.github.v3.raw" -O percona-xtrabackup-8.0_builder.sh \$(echo ${GIT_REPO} | sed -re 's|github.com|api.github.com/repos|; s|\\.git\$||')/contents/storage/innobase/xtrabackup/utils/percona-xtrabackup-8.0_builder.sh?ref=${BRANCH}
+              else
+                  wget \$(echo ${GIT_REPO} | sed -re 's|github.com|raw.githubusercontent.com|; s|\\.git\$||')/${BRANCH}/storage/innobase/xtrabackup/utils/percona-xtrabackup-8.0_builder.sh -O percona-xtrabackup-8.0_builder.sh
+              fi
+          fi
+          if [ \${IS_PRIVATE_REPO} = 1 ]; then
+              # Private repository: clone with the token into the percona-xtrabackup directory expected by the builder
+              sed -i "s|git clone --depth 1 --branch \\\$BRANCH \\\"\\\$REPO\\\"|git clone --depth 1 --branch \\\$BRANCH \$(echo ${GIT_REPO}| sed -re 's|github.com|${TOKEN}@github.com|') percona-xtrabackup|g" percona-xtrabackup-8.0_builder.sh
+              grep "git clone" percona-xtrabackup-8.0_builder.sh
           fi
           sed -i 's#-o "\${OS_NAME}" == "trixie"#-o "\${OS_NAME}" == "trixie" -o "\${OS_NAME}" == "resolute"#' percona-xtrabackup-8.0_builder.sh
           pwd -P
@@ -67,7 +87,7 @@ def buildPxbPackagesStages(String AWS_STASH_PATH) {
                 echo 'Skipped: not in BUILD_STAGES filter'
                 return
             }
-            node(params.CLOUD == 'Hetzner' ? 'deb12-x64' : 'min-focal-x64') {
+            node(params.CLOUD == 'Hetzner' ? 'deb12-x64' : 'docker-32gb') {
                 if (env.FIPSMODE == 'YES') {
                     echo "The step is skipped"
                 } else {
@@ -113,7 +133,7 @@ def buildPxbPackagesStages(String AWS_STASH_PATH) {
                 echo 'Skipped: not in BUILD_STAGES filter'
                 return
             }
-            node(params.CLOUD == 'Hetzner' ? 'deb12-x64' : 'min-focal-x64') {
+            node(params.CLOUD == 'Hetzner' ? 'deb12-x64' : 'docker-32gb') {
                 cleanUpWS()
                 popArtifactFolder(params.CLOUD, "srpm/", AWS_STASH_PATH)
                 if (env.FIPSMODE == 'YES') {
@@ -155,7 +175,7 @@ def buildPxbPackagesStages(String AWS_STASH_PATH) {
                 echo 'Skipped: not in BUILD_STAGES filter'
                 return
             }
-            node(params.CLOUD == 'Hetzner' ? 'deb12-x64' : 'min-focal-x64') {
+            node(params.CLOUD == 'Hetzner' ? 'deb12-x64' : 'docker-32gb') {
                 cleanUpWS()
                 popArtifactFolder(params.CLOUD, "srpm/", AWS_STASH_PATH)
                 buildStage("amazonlinux:2023", "--build_rpm=1 --enable_fipsmode=1")
@@ -193,7 +213,7 @@ def buildPxbPackagesStages(String AWS_STASH_PATH) {
                 echo 'Skipped: not in BUILD_STAGES filter'
                 return
             }
-            node(params.CLOUD == 'Hetzner' ? 'deb12-x64' : 'min-focal-x64') {
+            node(params.CLOUD == 'Hetzner' ? 'deb12-x64' : 'docker-32gb') {
                 cleanUpWS()
                 popArtifactFolder(params.CLOUD, "srpm/", AWS_STASH_PATH)
                 buildStage("oraclelinux:10", "--build_rpm=1 --enable_fipsmode=1")
@@ -231,7 +251,7 @@ def buildPxbPackagesStages(String AWS_STASH_PATH) {
                 echo 'Skipped: not in BUILD_STAGES filter'
                 return
             }
-            node(params.CLOUD == 'Hetzner' ? 'deb12-x64' : 'min-focal-x64') {
+            node(params.CLOUD == 'Hetzner' ? 'deb12-x64' : 'docker-32gb') {
                 cleanUpWS()
                 popArtifactFolder(params.CLOUD, "source_deb/", AWS_STASH_PATH)
                 if (env.FIPSMODE == 'YES') {
@@ -273,7 +293,7 @@ def buildPxbPackagesStages(String AWS_STASH_PATH) {
                 echo 'Skipped: not in BUILD_STAGES filter'
                 return
             }
-            node(params.CLOUD == 'Hetzner' ? 'deb12-x64' : 'min-focal-x64') {
+            node(params.CLOUD == 'Hetzner' ? 'deb12-x64' : 'docker-32gb') {
                 cleanUpWS()
                 popArtifactFolder(params.CLOUD, "source_deb/", AWS_STASH_PATH)
                 if (env.FIPSMODE == 'YES') {
@@ -319,7 +339,7 @@ def buildPxbPackagesStages(String AWS_STASH_PATH) {
                 echo 'Skipped: not in BUILD_STAGES filter'
                 return
             }
-            node(params.CLOUD == 'Hetzner' ? 'deb12-x64' : 'min-focal-x64') {
+            node(params.CLOUD == 'Hetzner' ? 'deb12-x64' : 'docker-32gb') {
                 cleanUpWS()
                 popArtifactFolder(params.CLOUD, "source_deb/", AWS_STASH_PATH)
                 if (env.FIPSMODE == 'YES') {
@@ -365,7 +385,7 @@ def buildPxbPackagesStages(String AWS_STASH_PATH) {
                 echo 'Skipped: not in BUILD_STAGES filter'
                 return
             }
-            node(params.CLOUD == 'Hetzner' ? 'deb12-x64' : 'min-focal-x64') {
+            node(params.CLOUD == 'Hetzner' ? 'deb12-x64' : 'docker-32gb') {
                 cleanUpWS()
                 popArtifactFolder(params.CLOUD, "source_deb/", AWS_STASH_PATH)
                 if (env.FIPSMODE == 'YES') {
@@ -411,7 +431,7 @@ def buildPxbPackagesStages(String AWS_STASH_PATH) {
                 echo 'Skipped: not in BUILD_STAGES filter'
                 return
             }
-            node(params.CLOUD == 'Hetzner' ? 'deb12-x64' : 'min-focal-x64') {
+            node(params.CLOUD == 'Hetzner' ? 'deb12-x64' : 'docker-32gb') {
                 cleanUpWS()
                 popArtifactFolder(params.CLOUD, "source_deb/", AWS_STASH_PATH)
                 if (env.FIPSMODE == 'YES') {
@@ -457,7 +477,7 @@ def buildPxbPackagesStages(String AWS_STASH_PATH) {
                 echo 'Skipped: not in BUILD_STAGES filter'
                 return
             }
-            node(params.CLOUD == 'Hetzner' ? 'deb12-x64' : 'min-focal-x64') {
+            node(params.CLOUD == 'Hetzner' ? 'deb12-x64' : 'docker-32gb') {
                 if (env.FIPSMODE == 'YES') {
                     echo "The step is skipped"
                 } else {
@@ -480,7 +500,7 @@ def buildPxbPackagesStages(String AWS_STASH_PATH) {
                 echo 'Skipped: not in BUILD_STAGES filter'
                 return
             }
-            node(params.CLOUD == 'Hetzner' ? 'deb12-x64' : 'min-focal-x64') {
+            node(params.CLOUD == 'Hetzner' ? 'deb12-x64' : 'docker-32gb') {
                 cleanUpWS()
                 popArtifactFolder(params.CLOUD, "source_tarball/", AWS_STASH_PATH)
                 if (env.FIPSMODE == 'YES') {
@@ -503,7 +523,7 @@ def buildPxbPackagesStages(String AWS_STASH_PATH) {
                 echo 'Skipped: not in BUILD_STAGES filter'
                 return
             }
-            node(params.CLOUD == 'Hetzner' ? 'deb12-x64' : 'min-focal-x64') {
+            node(params.CLOUD == 'Hetzner' ? 'deb12-x64' : 'docker-32gb') {
                 cleanUpWS()
                 popArtifactFolder(params.CLOUD, "source_tarball/", AWS_STASH_PATH)
                 if (env.FIPSMODE == 'YES') {
@@ -524,7 +544,7 @@ def buildPxbPackagesStages(String AWS_STASH_PATH) {
                 echo 'Skipped: not in BUILD_STAGES filter'
                 return
             }
-            node(params.CLOUD == 'Hetzner' ? 'deb12-x64' : 'min-focal-x64') {
+            node(params.CLOUD == 'Hetzner' ? 'deb12-x64' : 'docker-32gb') {
                 cleanUpWS()
                 popArtifactFolder(params.CLOUD, "source_tarball/", AWS_STASH_PATH)
                 if (env.FIPSMODE == 'YES') {
@@ -547,7 +567,7 @@ def buildPxbPackagesStages(String AWS_STASH_PATH) {
                 echo 'Skipped: not in BUILD_STAGES filter'
                 return
             }
-            node(params.CLOUD == 'Hetzner' ? 'deb12-x64' : 'min-focal-x64') {
+            node(params.CLOUD == 'Hetzner' ? 'deb12-x64' : 'docker-32gb') {
                 cleanUpWS()
                 popArtifactFolder(params.CLOUD, "source_tarball/", AWS_STASH_PATH)
                 if (env.FIPSMODE == 'YES') {
@@ -570,7 +590,7 @@ def buildPxbPackagesStages(String AWS_STASH_PATH) {
                 echo 'Skipped: not in BUILD_STAGES filter'
                 return
             }
-            node(params.CLOUD == 'Hetzner' ? 'deb12-x64' : 'min-focal-x64') {
+            node(params.CLOUD == 'Hetzner' ? 'deb12-x64' : 'docker-32gb') {
                 cleanUpWS()
                 popArtifactFolder(params.CLOUD, "source_tarball/", AWS_STASH_PATH)
                 if (env.FIPSMODE == 'YES') {
@@ -763,7 +783,7 @@ pipeline {
     stages {
         stage('Create PXB source tarball') {
             agent {
-               label params.CLOUD == 'Hetzner' ? 'deb12-x64' : 'min-focal-x64'
+               label params.CLOUD == 'Hetzner' ? 'deb12-x64' : 'docker-32gb'
             }
             steps {
                 // slackNotify("", "#00FF00", "[${JOB_NAME}]: starting build for ${BRANCH} - [${BUILD_URL}]")
@@ -800,7 +820,7 @@ pipeline {
             parallel {
                 stage('Build PXB generic source rpm') {
                     agent {
-                        label params.CLOUD == 'Hetzner' ? 'deb12-x64' : 'min-focal-x64'
+                        label params.CLOUD == 'Hetzner' ? 'deb12-x64' : 'docker-32gb'
                     }
                     steps {
                         cleanUpWS()
@@ -819,7 +839,7 @@ pipeline {
                 }
                 stage('Build PXB generic source deb') {
                     agent {
-                        label params.CLOUD == 'Hetzner' ? 'deb12-x64' : 'min-focal-x64'
+                        label params.CLOUD == 'Hetzner' ? 'deb12-x64' : 'docker-32gb'
                     }
                     steps {
                         cleanUpWS()
@@ -879,7 +899,12 @@ pipeline {
             steps {
                 script {
                     try {
-                        uploadTarballToDownloadsTesting(params.CLOUD, "pxb", "${BRANCH}")
+                        // Tarballs from a private repository (e.g. percona-xtrabackup-private) go to the gated (private) TESTING area
+                        if (params.GIT_REPO.contains('-private')) {
+                            uploadTarballToDownloadsTesting(params.CLOUD, "pxb-gated", "${BRANCH}")
+                        } else {
+                            uploadTarballToDownloadsTesting(params.CLOUD, "pxb", "${BRANCH}")
+                        }
                     }
                     catch (err) {
                         echo "Caught: ${err}"
@@ -891,7 +916,16 @@ pipeline {
         stage('Push to public repository') {
             steps {
                 script {
-                    MYSQL_VERSION_MINOR = sh(returnStdout: true, script: ''' curl -s -O $(echo ${GIT_REPO} | sed -re 's|github.com|raw.githubusercontent.com|; s|\\.git$||')/${BRANCH}/MYSQL_VERSION; cat MYSQL_VERSION | grep MYSQL_VERSION_MINOR | awk -F= '{print $2}' ''').trim()
+                    withCredentials([string(credentialsId: 'GITHUB_API_TOKEN', variable: 'TOKEN')]) {
+                        sh """
+                            if echo "${GIT_REPO}" | grep -q -- '-private'; then
+                                wget --header="Authorization: token ${TOKEN}" --header="Accept: application/vnd.github.v3.raw" -O MYSQL_VERSION \$(echo ${GIT_REPO} | sed -re 's|github.com|api.github.com/repos|; s|\\.git\$||')/contents/MYSQL_VERSION?ref=${BRANCH}
+                            else
+                                curl -s \$(echo ${GIT_REPO} | sed -re 's|github.com|raw.githubusercontent.com|; s|\\.git\$||')/${BRANCH}/MYSQL_VERSION -o MYSQL_VERSION
+                            fi
+                        """
+                    }
+                    MYSQL_VERSION_MINOR = sh(returnStdout: true, script: ''' cat MYSQL_VERSION | grep MYSQL_VERSION_MINOR | awk -F= '{print $2}' ''').trim()
                     PS_MAJOR_RELEASE = sh(returnStdout: true, script: ''' echo ${BRANCH} | sed "s/release-//g" | sed "s/\\.//g" | awk '{print substr($0, 0, 2)}' ''').trim()
                     // sync packages
                     if ("${MYSQL_VERSION_MINOR}" == "0") {
@@ -923,27 +957,21 @@ pipeline {
         success {
             slackNotify("#releases-ci", "#00FF00", "[${JOB_NAME}]: build has been finished successfully for ${BRANCH} - [${BUILD_URL}]")
             unstash 'uploadPath'
-            script {
-                if (env.FIPSMODE == 'YES') {
-                    currentBuild.description = "PRO -> Built on ${BRANCH}; path to packages: [${COMPONENT}/${AWS_STASH_PATH}]"
-                } else {
-                    currentBuild.description = "Built on ${BRANCH}; path to packages: [${COMPONENT}/${AWS_STASH_PATH}]"
-                }
-            }
             deleteDir()
         }
         failure {
            // slackNotify("", "#FF0000", "[${JOB_NAME}]: build failed for ${BRANCH} - [${BUILD_URL}]")
-            script {
-                if (env.FIPSMODE == 'YES') {
-                    currentBuild.description = "PRO -> Built on ${BRANCH}; path to packages: [${COMPONENT}/${AWS_STASH_PATH}]"
-                } else {
-                    currentBuild.description = "Built on ${BRANCH}; path to packages: [${COMPONENT}/${AWS_STASH_PATH}]"
-                }
-            }
             deleteDir()
         }
         always {
+            // Build description for every result (success, failure, unstable, aborted)
+            script {
+                def description = (env.FIPSMODE == 'YES' ? 'PRO -> ' : '') + "Built on ${BRANCH}"
+                if (AWS_STASH_PATH) {
+                    description += "; path to packages: [${COMPONENT}/${AWS_STASH_PATH}]"
+                }
+                currentBuild.description = description
+            }
             sh '''
                 sudo rm -rf ./*
             '''

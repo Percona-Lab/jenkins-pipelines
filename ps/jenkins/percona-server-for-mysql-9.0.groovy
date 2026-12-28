@@ -238,6 +238,8 @@ parameters {
             choices: '#releases-ci\n#releases',
             description: 'Channel for notifications',
             name: 'SLACKNOTIFY')
+        string(defaultValue: 'https://github.com/percona/percona-docker', description: 'Dockerfiles source repository', name: 'REPO_DOCKER')
+        string(defaultValue: 'main', description: 'Tag/Branch for the percona-docker repository', name: 'REPO_DOCKER_BRANCH')
         choice(
             choices: 'NO\nYES',
             description: 'If YES, abort the whole build as soon as any parallel step is aborted or canceled',
@@ -492,6 +494,8 @@ parameters {
                           parameters: [
                               string(name: 'CLOUD', value: 'Hetzner'),
                               string(name: 'ORGANIZATION', value: 'perconalab'),
+                              string(name: 'REPO_DOCKER', value: "${REPO_DOCKER}"),
+                              string(name: 'REPO_DOCKER_BRANCH', value: "${REPO_DOCKER_BRANCH}"),
                               string(name: 'BRANCH', value: "${BRANCH}"),
                               string(name: 'RPM_RELEASE', value: '1'),
                               string(name: 'COMPONENT', value: "${COMPONENT}"),

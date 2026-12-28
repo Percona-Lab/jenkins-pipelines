@@ -11,6 +11,22 @@ void cleanUpWS() {
     """
 }
 
+// Downloads XB_VERSION for BRANCH from GIT_REPO into the current workspace.
+// GIT_REPO can be either a public (percona-xtrabackup) or a private (percona-xtrabackup-private) repository
+void fetchXbVersion() {
+    withCredentials([string(credentialsId: 'GITHUB_API_TOKEN', variable: 'TOKEN')]) {
+        sh '''
+            rm -f XB_VERSION
+            if echo "${GIT_REPO}" | grep -q -- '-private'; then
+                curl -fsSL -H "Authorization: token ${TOKEN}" -H "Accept: application/vnd.github.v3.raw" \
+                    -o XB_VERSION "$(echo ${GIT_REPO} | sed -re 's|github.com|api.github.com/repos|; s|\\.git$||')/contents/XB_VERSION?ref=${BRANCH}"
+            else
+                curl -fsSL -o XB_VERSION "$(echo ${GIT_REPO} | sed -re 's|github.com|raw.githubusercontent.com|; s|\\.git$||')/${BRANCH}/XB_VERSION"
+            fi
+        '''
+    }
+}
+
 void installSbomTools() {
     sh """
         set -e
@@ -113,6 +129,7 @@ pipeline {
             steps {
                 script {
                         echo "====> Build docker containers"
+                        fetchXbVersion()
                         withCredentials([string(credentialsId: 'GITHUB_API_TOKEN', variable: 'TOKEN')]) {
                         sh '''
                             sudo apt-get -y install apparmor
@@ -133,7 +150,6 @@ pipeline {
                             sudo apt-get install -y qemu-system binfmt-support qemu-user-static
                             sudo qemu-system-x86_64 --version
                             sudo docker run --rm --privileged multiarch/qemu-user-static --reset -p yes
-                            curl -O https://raw.githubusercontent.com/percona/percona-xtrabackup/${BRANCH}/XB_VERSION
                             . ./XB_VERSION
                             if [ \${XB_VERSION_MAJOR} = "26" ]; then
                                 curl -O https://raw.githubusercontent.com/percona/percona-server/refs/heads/trunk/MYSQL_VERSION
@@ -159,7 +175,6 @@ pipeline {
                             sed -i "s/ENV XTRABACKUP_VERSION.*/ENV XTRABACKUP_VERSION ${XB_DOCKER_VERSION}/g" Dockerfile
                             sed -i "s/ENV PS_VERSION.*/ENV PS_VERSION ${MYSQL_VERSION_MAJOR}.${MYSQL_VERSION_MINOR}.${MYSQL_VERSION_PATCH}${MYSQL_VERSION_EXTRA}.1/g" Dockerfile
                             sed -i "s/ARG PXB_REPO=release/ARG PXB_REPO=${COMPONENT}/g" Dockerfile
-                            sed -i "s/ARG PS_REPO=release/ARG PS_REPO=${COMPONENT}/g" Dockerfile
                             sed -i "s/ARG TOOLS_REPO=release/ARG TOOLS_REPO=${COMPONENT}/g" Dockerfile
                             if [ ${ORGANIZATION} != "percona" ]; then
                                 sudo docker build --provenance=false --no-cache -t perconalab/percona-xtrabackup:${XB_VERSION_MAJOR}.${XB_VERSION_MINOR}.${XB_VERSION_PATCH}${XB_VERSION_EXTRA}.${RPM_RELEASE}-amd64 --platform "linux/amd64" .
@@ -174,6 +189,7 @@ pipeline {
                             sudo docker images
                         '''
                         }
+                        fetchXbVersion()
                         withCredentials([
                             usernamePassword(credentialsId: 'hub.docker.com',
                             passwordVariable: 'PASS',
@@ -181,7 +197,6 @@ pipeline {
                             )]) {
                             sh '''
                                 echo "${PASS}" | sudo docker login -u "${USER}" --password-stdin
-                                curl -O https://raw.githubusercontent.com/percona/percona-xtrabackup/${BRANCH}/XB_VERSION
                                 . ./XB_VERSION
                                 if [ ${ORGANIZATION} != "percona" ]; then
                                     sudo docker push perconalab/percona-xtrabackup:${XB_VERSION_MAJOR}.${XB_VERSION_MINOR}.${XB_VERSION_PATCH}${XB_VERSION_EXTRA}.${RPM_RELEASE}-amd64
@@ -231,8 +246,8 @@ pipeline {
                 expression {
                     // Container-image SBOM generation/attach only applies to
                     // PXB releases newer than 9.7
+                    fetchXbVersion()
                     def rel = sh(returnStdout: true, script: '''
-                        curl -fsSL -O https://raw.githubusercontent.com/percona/percona-xtrabackup/${BRANCH}/XB_VERSION
                         . ./XB_VERSION
                         echo "${XB_VERSION_MAJOR}.${XB_VERSION_MINOR}.${XB_VERSION_PATCH}${XB_VERSION_EXTRA}"
                     ''').trim()
@@ -321,8 +336,8 @@ stage('Check by Trivy') {
             try {
                 // 🔹 Fetch XtraBackup Version
                 echo "🔄 Fetching XtraBackup version..."
+                fetchXbVersion()
                 sh '''
-                    curl -O https://raw.githubusercontent.com/percona/percona-xtrabackup/${BRANCH}/XB_VERSION
                     cat XB_VERSION
                 '''
 

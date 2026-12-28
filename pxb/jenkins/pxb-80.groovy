@@ -10,8 +10,19 @@ void buildStage(String DOCKER_OS, String STAGE_PARAM) {
       sh """
           set -o xtrace
           mkdir test
+          # GIT_REPO can be either a public (percona-xtrabackup) or a private (percona-xtrabackup-private) repository
+          if echo "${GIT_REPO}" | grep -q -- '-private'; then
+              IS_PRIVATE_REPO=1
+          else
+              IS_PRIVATE_REPO=0
+          fi
           if [ \${FIPSMODE} = "YES" ]; then
-              MYSQL_VERSION_MINOR=\$(curl -s -O \$(echo \${GIT_REPO} | sed -re 's|github.com|raw.githubusercontent.com|; s|\\.git\$||')/\${BRANCH}/MYSQL_VERSION && grep MYSQL_VERSION_MINOR MYSQL_VERSION | awk -F= '{print \$2}')
+              if [ \${IS_PRIVATE_REPO} = 1 ]; then
+                  wget --header="Authorization: token ${TOKEN}" --header="Accept: application/vnd.github.v3.raw" -O MYSQL_VERSION \$(echo ${GIT_REPO} | sed -re 's|github.com|api.github.com/repos|; s|\\.git\$||')/contents/MYSQL_VERSION?ref=${BRANCH}
+              else
+                  curl -s -O \$(echo \${GIT_REPO} | sed -re 's|github.com|raw.githubusercontent.com|; s|\\.git\$||')/\${BRANCH}/MYSQL_VERSION
+              fi
+              MYSQL_VERSION_MINOR=\$(grep MYSQL_VERSION_MINOR MYSQL_VERSION | awk -F= '{print \$2}')
               if [ \${MYSQL_VERSION_MINOR} = "0" ]; then
                   PRO_BRANCH="8.0"
               elif [ \${MYSQL_VERSION_MINOR} = "4" ]; then
@@ -24,7 +35,16 @@ void buildStage(String DOCKER_OS, String STAGE_PARAM) {
                       -o percona-xtrabackup-8.0_builder.sh \
                       "https://api.github.com/repos/percona/percona-xtrabackup-private-build/contents/percona-xtrabackup-8.0_builder.sh?ref=\${PRO_BRANCH}"
           else
-              wget \$(echo ${GIT_REPO} | sed -re 's|github.com|raw.githubusercontent.com|; s|\\.git\$||')/${BRANCH}/storage/innobase/xtrabackup/utils/percona-xtrabackup-8.0_builder.sh -O percona-xtrabackup-8.0_builder.sh
+              if [ \${IS_PRIVATE_REPO} = 1 ]; then
+                  wget --header="Authorization: token ${TOKEN}" --header="Accept: application/vnd.github.v3.raw" -O percona-xtrabackup-8.0_builder.sh \$(echo ${GIT_REPO} | sed -re 's|github.com|api.github.com/repos|; s|\\.git\$||')/contents/storage/innobase/xtrabackup/utils/percona-xtrabackup-8.0_builder.sh?ref=${BRANCH}
+              else
+                  wget \$(echo ${GIT_REPO} | sed -re 's|github.com|raw.githubusercontent.com|; s|\\.git\$||')/${BRANCH}/storage/innobase/xtrabackup/utils/percona-xtrabackup-8.0_builder.sh -O percona-xtrabackup-8.0_builder.sh
+              fi
+          fi
+          if [ \${IS_PRIVATE_REPO} = 1 ]; then
+              # Private repository: clone with the token into the percona-xtrabackup directory expected by the builder
+              sed -i "s|git clone --depth 1 --branch \\\$BRANCH \\\"\\\$REPO\\\"|git clone --depth 1 --branch \\\$BRANCH \$(echo ${GIT_REPO}| sed -re 's|github.com|${TOKEN}@github.com|') percona-xtrabackup|g" percona-xtrabackup-8.0_builder.sh
+              grep "git clone" percona-xtrabackup-8.0_builder.sh
           fi
           pwd -P
           export build_dir=\$(pwd -P)
@@ -54,6 +74,31 @@ boolean shouldRunStage(String stageName) {
     return !requested || requested.contains(stageName)
 }
 
+// Build steps of 'Build PXB RPMs/DEBs/Binary tarballs' grouped by what they produce
+@Field List<String> RPM_STAGES = [
+    'Oracle Linux 8', 'Oracle Linux 8 ARM', 'Oracle Linux 9', 'Oracle Linux 9 ARM',
+    'Oracle Linux 10', 'Oracle Linux 10 ARM', 'Amazon Linux 2023', 'Amazon Linux 2023 ARM'
+]
+@Field List<String> DEB_STAGES = [
+    'Ubuntu Jammy(22.04)', 'Ubuntu Jammy(22.04) ARM',
+    'Ubuntu Noble(24.04)', 'Ubuntu Noble(24.04) ARM',
+    'Ubuntu Resolute(26.04)', 'Ubuntu Resolute(26.04) ARM',
+    'Debian Bullseye(11)', 'Debian Bullseye(11) ARM',
+    'Debian Bookworm(12)', 'Debian Bookworm(12) ARM',
+    'Debian Trixie(13)', 'Debian Trixie(13) ARM'
+]
+@Field List<String> TARBALL_STAGES = [
+    'Oracle Linux 8 tarball', 'Oracle Linux 9 tarball',
+    'Ubuntu Focal(20.04) tarball', 'Ubuntu Jammy(22.04) tarball', 'Ubuntu Noble(24.04) tarball',
+    'Debian Bullseye(11) tarball', 'Debian Bookworm(12) tarball'
+]
+
+// True if BUILD_STAGES is empty (all steps run) or selects at least one of the given steps
+boolean anyStageRequested(List<String> stages) {
+    def requested = requestedBuildStages()
+    return !requested || requested.any { stages.contains(it) }
+}
+
 // Parallel steps of the stage 'Build PXB RPMs/DEBs/Binary tarballs'.
 // They are created here, outside of the declarative pipeline block, to keep that block
 // below the JVM method size limit ("Method too large").
@@ -75,7 +120,6 @@ def buildPxbPackagesStages(String AWS_STASH_PATH) {
                     buildStage("oraclelinux:8", "--build_rpm=1")
 
                     pushArtifactFolder(params.CLOUD, "rpm/", AWS_STASH_PATH)
-                    uploadRPMfromAWS(params.CLOUD, "rpm/", AWS_STASH_PATH)
                 }
             }
         }
@@ -96,7 +140,6 @@ def buildPxbPackagesStages(String AWS_STASH_PATH) {
                     buildStage("oraclelinux:8", "--build_rpm=1")
 
                     pushArtifactFolder(params.CLOUD, "rpm/", AWS_STASH_PATH)
-                    uploadRPMfromAWS(params.CLOUD, "rpm/", AWS_STASH_PATH)
                 }
             }
         }
@@ -118,7 +161,6 @@ def buildPxbPackagesStages(String AWS_STASH_PATH) {
                 }
 
                 pushArtifactFolder(params.CLOUD, "rpm/", AWS_STASH_PATH)
-                uploadRPMfromAWS(params.CLOUD, "rpm/", AWS_STASH_PATH)
             }
         }
     }
@@ -139,7 +181,6 @@ def buildPxbPackagesStages(String AWS_STASH_PATH) {
                 }
 
                 pushArtifactFolder(params.CLOUD, "rpm/", AWS_STASH_PATH)
-                uploadRPMfromAWS(params.CLOUD, "rpm/", AWS_STASH_PATH)
             }
         }
     }
@@ -160,7 +201,6 @@ def buildPxbPackagesStages(String AWS_STASH_PATH) {
                 }
 
                 pushArtifactFolder(params.CLOUD, "rpm/", AWS_STASH_PATH)
-                uploadRPMfromAWS(params.CLOUD, "rpm/", AWS_STASH_PATH)
             }
         }
     }
@@ -181,7 +221,6 @@ def buildPxbPackagesStages(String AWS_STASH_PATH) {
                 }
 
                 pushArtifactFolder(params.CLOUD, "rpm/", AWS_STASH_PATH)
-                uploadRPMfromAWS(params.CLOUD, "rpm/", AWS_STASH_PATH)
             }
         }
     }
@@ -198,7 +237,6 @@ def buildPxbPackagesStages(String AWS_STASH_PATH) {
                 buildStage("amazonlinux:2023", "--build_rpm=1")
 
                 pushArtifactFolder(params.CLOUD, "rpm/", AWS_STASH_PATH)
-                uploadRPMfromAWS(params.CLOUD, "rpm/", AWS_STASH_PATH)
             }
         }
     }
@@ -215,7 +253,6 @@ def buildPxbPackagesStages(String AWS_STASH_PATH) {
                 buildStage("amazonlinux:2023", "--build_rpm=1")
 
                 pushArtifactFolder(params.CLOUD, "rpm/", AWS_STASH_PATH)
-                uploadRPMfromAWS(params.CLOUD, "rpm/", AWS_STASH_PATH)
             }
         }
     }
@@ -236,7 +273,6 @@ def buildPxbPackagesStages(String AWS_STASH_PATH) {
                 }
 
                 pushArtifactFolder(params.CLOUD, "deb/", AWS_STASH_PATH)
-                uploadDEBfromAWS(params.CLOUD, "deb/", AWS_STASH_PATH)
             }
         }
     }
@@ -257,7 +293,6 @@ def buildPxbPackagesStages(String AWS_STASH_PATH) {
                 }
 
                 pushArtifactFolder(params.CLOUD, "deb/", AWS_STASH_PATH)
-                uploadDEBfromAWS(params.CLOUD, "deb/", AWS_STASH_PATH)
             }
         }
     }
@@ -278,7 +313,6 @@ def buildPxbPackagesStages(String AWS_STASH_PATH) {
                 }
 
                 pushArtifactFolder(params.CLOUD, "deb/", AWS_STASH_PATH)
-                uploadDEBfromAWS(params.CLOUD, "deb/", AWS_STASH_PATH)
             }
         }
     }
@@ -299,7 +333,6 @@ def buildPxbPackagesStages(String AWS_STASH_PATH) {
                 }
 
                 pushArtifactFolder(params.CLOUD, "deb/", AWS_STASH_PATH)
-                uploadDEBfromAWS(params.CLOUD, "deb/", AWS_STASH_PATH)
             }
         }
     }
@@ -320,7 +353,6 @@ def buildPxbPackagesStages(String AWS_STASH_PATH) {
                 }
 
                 pushArtifactFolder(params.CLOUD, "deb/", AWS_STASH_PATH)
-                uploadDEBfromAWS(params.CLOUD, "deb/", AWS_STASH_PATH)
             }
         }
     }
@@ -341,7 +373,6 @@ def buildPxbPackagesStages(String AWS_STASH_PATH) {
                 }
 
                 pushArtifactFolder(params.CLOUD, "deb/", AWS_STASH_PATH)
-                uploadDEBfromAWS(params.CLOUD, "deb/", AWS_STASH_PATH)
             }
         }
     }
@@ -361,7 +392,6 @@ def buildPxbPackagesStages(String AWS_STASH_PATH) {
                     buildStage("debian:bullseye", "--build_deb=1")
 
                     pushArtifactFolder(params.CLOUD, "deb/", AWS_STASH_PATH)
-                    uploadDEBfromAWS(params.CLOUD, "deb/", AWS_STASH_PATH)
                 }
             }
         }
@@ -382,7 +412,6 @@ def buildPxbPackagesStages(String AWS_STASH_PATH) {
                     buildStage("debian:bullseye", "--build_deb=1")
 
                     pushArtifactFolder(params.CLOUD, "deb/", AWS_STASH_PATH)
-                    uploadDEBfromAWS(params.CLOUD, "deb/", AWS_STASH_PATH)
                 }
             }
         }
@@ -403,7 +432,6 @@ def buildPxbPackagesStages(String AWS_STASH_PATH) {
                     buildStage("debian:bookworm", "--build_deb=1")
                 }
                 pushArtifactFolder(params.CLOUD, "deb/", AWS_STASH_PATH)
-                uploadDEBfromAWS(params.CLOUD, "deb/", AWS_STASH_PATH)
             }
         }
     }
@@ -423,7 +451,6 @@ def buildPxbPackagesStages(String AWS_STASH_PATH) {
                     buildStage("debian:bookworm", "--build_deb=1")
                 }
                 pushArtifactFolder(params.CLOUD, "deb/", AWS_STASH_PATH)
-                uploadDEBfromAWS(params.CLOUD, "deb/", AWS_STASH_PATH)
             }
         }
     }
@@ -443,7 +470,6 @@ def buildPxbPackagesStages(String AWS_STASH_PATH) {
                     buildStage("debian:trixie", "--build_deb=1")
                 }
                 pushArtifactFolder(params.CLOUD, "deb/", AWS_STASH_PATH)
-                uploadDEBfromAWS(params.CLOUD, "deb/", AWS_STASH_PATH)
             }
         }
     }
@@ -463,7 +489,6 @@ def buildPxbPackagesStages(String AWS_STASH_PATH) {
                     buildStage("debian:trixie", "--build_deb=1")
                 }
                 pushArtifactFolder(params.CLOUD, "deb/", AWS_STASH_PATH)
-                uploadDEBfromAWS(params.CLOUD, "deb/", AWS_STASH_PATH)
             }
         }
     }
@@ -483,7 +508,6 @@ def buildPxbPackagesStages(String AWS_STASH_PATH) {
                     buildStage("oraclelinux:8", "--build_tarball=1")
 
                     pushArtifactFolder(params.CLOUD, "test/tarball/", AWS_STASH_PATH)
-                    uploadTarballfromAWS(params.CLOUD, "test/tarball/", AWS_STASH_PATH, 'binary')
                 }
             }
         }
@@ -505,7 +529,6 @@ def buildPxbPackagesStages(String AWS_STASH_PATH) {
                 }
 
                 pushArtifactFolder(params.CLOUD, "test/tarball/", AWS_STASH_PATH)
-                uploadTarballfromAWS(params.CLOUD, "test/tarball/", AWS_STASH_PATH, 'binary')
             }
         }
     }
@@ -525,7 +548,6 @@ def buildPxbPackagesStages(String AWS_STASH_PATH) {
                     buildStage("ubuntu:focal", "--build_tarball=1")
 
                     pushArtifactFolder(params.CLOUD, "test/tarball/", AWS_STASH_PATH)
-                    uploadTarballfromAWS(params.CLOUD, "test/tarball/", AWS_STASH_PATH, 'binary')
                 }
             }
         }
@@ -547,7 +569,6 @@ def buildPxbPackagesStages(String AWS_STASH_PATH) {
                 }
 
                 pushArtifactFolder(params.CLOUD, "test/tarball/", AWS_STASH_PATH)
-                uploadTarballfromAWS(params.CLOUD, "test/tarball/", AWS_STASH_PATH, 'binary')
             }
         }
     }
@@ -568,7 +589,6 @@ def buildPxbPackagesStages(String AWS_STASH_PATH) {
                 }
 
                 pushArtifactFolder(params.CLOUD, "test/tarball/", AWS_STASH_PATH)
-                uploadTarballfromAWS(params.CLOUD, "test/tarball/", AWS_STASH_PATH, 'binary')
             }
         }
     }
@@ -588,7 +608,6 @@ def buildPxbPackagesStages(String AWS_STASH_PATH) {
                     buildStage("debian:bullseye", "--build_tarball=1")
 
                     pushArtifactFolder(params.CLOUD, "test/tarball/", AWS_STASH_PATH)
-                    uploadTarballfromAWS(params.CLOUD, "test/tarball/", AWS_STASH_PATH, 'binary')
                 }
             }
         }
@@ -610,7 +629,6 @@ def buildPxbPackagesStages(String AWS_STASH_PATH) {
                 }
 
                 pushArtifactFolder(params.CLOUD, "test/tarball/", AWS_STASH_PATH)
-                uploadTarballfromAWS(params.CLOUD, "test/tarball/", AWS_STASH_PATH, 'binary')
             }
         }
     }
@@ -868,40 +886,44 @@ pipeline {
             }
         }
 
+        stage('Upload packages and tarballs from S3') {
+            steps {
+                script {
+                    if (anyStageRequested(RPM_STAGES)) {
+                        uploadRPMfromAWS(params.CLOUD, "rpm/", AWS_STASH_PATH)
+                    }
+                    if (anyStageRequested(DEB_STAGES)) {
+                        uploadDEBfromAWS(params.CLOUD, "deb/", AWS_STASH_PATH)
+                    }
+                    if (anyStageRequested(TARBALL_STAGES)) {
+                        uploadTarballfromAWS(params.CLOUD, "test/tarball/", AWS_STASH_PATH, 'binary')
+                    }
+                }
+            }
+        }
         stage('Sign packages') {
             steps {
                 script {
-                    def rpmStages = [
-                        'Oracle Linux 8', 'Oracle Linux 8 ARM', 'Oracle Linux 9', 'Oracle Linux 9 ARM',
-                        'Oracle Linux 10', 'Oracle Linux 10 ARM', 'Amazon Linux 2023', 'Amazon Linux 2023 ARM'
-                    ]
-                    def requested = requestedBuildStages()
-                    // Sign RPMs only if at least one RPM build step was run
-                    def rpmBuilt = !requested || requested.any { rpmStages.contains(it) }
-                    if (rpmBuilt) {
+                    // Sign only the package types that were built
+                    if (anyStageRequested(RPM_STAGES)) {
                         signRPM()
                     }
-                    def debStages = [
-                        'Ubuntu Jammy(22.04)', 'Ubuntu Jammy(22.04) ARM',
-                        'Ubuntu Noble(24.04)', 'Ubuntu Noble(24.04) ARM',
-                        'Ubuntu Resolute(26.04)', 'Ubuntu Resolute(26.04) ARM',
-                        'Debian Bullseye(11)', 'Debian Bullseye(11) ARM',
-                        'Debian Bookworm(12)', 'Debian Bookworm(12) ARM',
-                        'Debian Trixie(13)', 'Debian Trixie(13) ARM'
-                    ]
-                    // Sign DEBs only if at least one DEB build step was run
-                    def debBuilt = !requested || requested.any { debStages.contains(it) }
-                    if (debBuilt) {
+                    if (anyStageRequested(DEB_STAGES)) {
                         signDEB()
                     }
                 }
             }
         }
         stage('Push Tarballs to TESTING download area') {
+            when {
+                expression { anyStageRequested(TARBALL_STAGES) }
+            }
             steps {
                 script {
                     try {
-                        if (env.FIPSMODE == 'YES') {
+                        // Tarballs built in FIPS mode or from a private repository (e.g. percona-xtrabackup-private)
+                        // go to the gated (private) TESTING area
+                        if (env.FIPSMODE == 'YES' || params.GIT_REPO.contains('-private')) {
                             uploadTarballToDownloadsTesting(params.CLOUD, "pxb-gated", "${BRANCH}")
                         } else {
                             uploadTarballToDownloadsTesting(params.CLOUD, "pxb", "${BRANCH}")
@@ -917,7 +939,16 @@ pipeline {
         stage('Push to public repository') {
             steps {
                 script {
-                    MYSQL_VERSION_MINOR = sh(returnStdout: true, script: ''' curl -s -O $(echo ${GIT_REPO} | sed -re 's|github.com|raw.githubusercontent.com|; s|\\.git$||')/${BRANCH}/MYSQL_VERSION; cat MYSQL_VERSION | grep MYSQL_VERSION_MINOR | awk -F= '{print $2}' ''').trim()
+                    withCredentials([string(credentialsId: 'GITHUB_API_TOKEN', variable: 'TOKEN')]) {
+                        sh """
+                            if echo "${GIT_REPO}" | grep -q -- '-private'; then
+                                wget --header="Authorization: token ${TOKEN}" --header="Accept: application/vnd.github.v3.raw" -O MYSQL_VERSION \$(echo ${GIT_REPO} | sed -re 's|github.com|api.github.com/repos|; s|\\.git\$||')/contents/MYSQL_VERSION?ref=${BRANCH}
+                            else
+                                curl -s \$(echo ${GIT_REPO} | sed -re 's|github.com|raw.githubusercontent.com|; s|\\.git\$||')/${BRANCH}/MYSQL_VERSION -o MYSQL_VERSION
+                            fi
+                        """
+                    }
+                    MYSQL_VERSION_MINOR = sh(returnStdout: true, script: ''' cat MYSQL_VERSION | grep MYSQL_VERSION_MINOR | awk -F= '{print $2}' ''').trim()
                     PS_MAJOR_RELEASE = sh(returnStdout: true, script: ''' echo ${BRANCH} | sed "s/release-//g" | sed "s/\\.//g" | awk '{print substr($0, 0, 2)}' ''').trim()
                     // sync packages
                     if ("${MYSQL_VERSION_MINOR}" == "0") {
@@ -958,6 +989,7 @@ pipeline {
                           parameters: [
                               string(name: 'CLOUD', value: 'Hetzner'),
                               string(name: 'ORGANIZATION', value: 'perconalab'),
+                              string(name: 'GIT_REPO', value: "${GIT_REPO}"),
                               string(name: 'BRANCH', value: "${BRANCH}"),
                               string(name: 'RPM_RELEASE', value: '1'),
                               string(name: 'COMPONENT', value: "${COMPONENT}")
@@ -969,18 +1001,10 @@ pipeline {
     }
     post {
         success {
-            slackNotify("#releases", "#00FF00", "[${JOB_NAME}]: build has been finished successfully for ${BRANCH} - [${BUILD_URL}]")
+            slackNotify("#releases-ci", "#00FF00", "[${JOB_NAME}]: build has been finished successfully for ${BRANCH} - [${BUILD_URL}]")
             unstash 'uploadPath'
-            script {
-                if (env.FIPSMODE == 'YES') {
-                    currentBuild.description = "PRO -> Built on ${BRANCH}; path to packages: [${COMPONENT}/${AWS_STASH_PATH}]"
-                } else {
-                    currentBuild.description = "Built on ${BRANCH}; path to packages: [${COMPONENT}/${AWS_STASH_PATH}]"
-                }
-            }
             slackNotify("#dev-server-qa", "#00FF00", "[${JOB_NAME}]: Triggering Builds for Package Testing for ${BRANCH} - [${BUILD_URL}]")
             script {
-                currentBuild.description = "Built on ${BRANCH}"
                     XB_VERSION_MAJOR = sh(returnStdout: true, script: "grep 'XB_VERSION_MAJOR' ./test/percona-xtrabackup-8.0.properties | cut -d = -f 2 ").trim()
                     XB_VERSION_MINOR = sh(returnStdout: true, script: "grep 'XB_VERSION_MINOR' ./test/percona-xtrabackup-8.0.properties | cut -d = -f 2 ").trim()
                     XB_VERSION_PATCH = sh(returnStdout: true, script: "grep 'XB_VERSION_PATCH' ./test/percona-xtrabackup-8.0.properties | cut -d = -f 2 ").trim()
@@ -1044,16 +1068,17 @@ pipeline {
         }
         failure {
            // slackNotify("", "#FF0000", "[${JOB_NAME}]: build failed for ${BRANCH} - [${BUILD_URL}]")
-            script {
-                if (env.FIPSMODE == 'YES') {
-                    currentBuild.description = "PRO -> Built on ${BRANCH}; path to packages: [${COMPONENT}/${AWS_STASH_PATH}]"
-                } else {
-                    currentBuild.description = "Built on ${BRANCH}; path to packages: [${COMPONENT}/${AWS_STASH_PATH}]"
-                }
-            }
             deleteDir()
         }
         always {
+            // Build description for every result (success, failure, unstable, aborted)
+            script {
+                def description = (env.FIPSMODE == 'YES' ? 'PRO -> ' : '') + "Built on ${BRANCH}"
+                if (AWS_STASH_PATH) {
+                    description += "; path to packages: [${COMPONENT}/${AWS_STASH_PATH}]"
+                }
+                currentBuild.description = description
+            }
             sh '''
                 sudo rm -rf ./*
             '''

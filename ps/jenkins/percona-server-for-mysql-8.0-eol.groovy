@@ -376,6 +376,8 @@ parameters {
             choices: '#releases-ci\n#releases',
             description: 'Channel for notifications',
             name: 'SLACKNOTIFY')
+        string(defaultValue: 'https://github.com/percona/percona-docker', description: 'Dockerfiles source repository', name: 'REPO_DOCKER')
+        string(defaultValue: 'main', description: 'Tag/Branch for the percona-docker repository', name: 'REPO_DOCKER_BRANCH')
         string(
             defaultValue: '',
             description: 'Comma-separated list of build stages to run (e.g. "Oracle Linux 9,Oracle Linux 9 ARM"). Leave empty to run all stages.',
@@ -572,8 +574,6 @@ parameters {
                         """
                     }
                     sh '''
-                        REPO_DOCKER="https://github.com/percona/percona-docker"
-                        REPO_DOCKER_BRANCH="main"
                         PS_RELEASE=$(echo ${BRANCH} | sed 's/release-//g')
                         PS_MAJOR_RELEASE=$(echo ${BRANCH} | sed "s/release-//g" | awk '{print substr($0, 0, 3)}')
                         PS_MAJOR_MINOR_RELEASE=$(echo ${BRANCH} | sed "s/release-//g" | awk '{print substr($0, 0, 7)}' | sed "s/-//g")
@@ -598,7 +598,7 @@ parameters {
                         sudo lscpu | grep -q 'sse4_2' && grep -q 'popcnt' /proc/cpuinfo && echo "Supports x86-64-v2" || echo "Does NOT support x86-64-v2"
                         sudo docker run --rm --privileged multiarch/qemu-user-static --reset -p yes
 
-                        git clone ${REPO_DOCKER}
+                        git clone ${REPO_DOCKER} percona-docker
                         cd percona-docker/percona-server-8.0
                         git checkout ${REPO_DOCKER_BRANCH}
                         mv /tmp/*.rpm .

@@ -11,19 +11,25 @@ void installCli(String PLATFORM) {
             if [ -d aws ]; then
                 rm -rf aws
             fi
-            if [ ${PLATFORM} = "deb" ]; then
-                sudo apt-get update
-                sudo apt-get -y install wget curl unzip
-            elif [ ${PLATFORM} = "rpm" ]; then
-                export RHVER=\$(rpm --eval %rhel)
-                if [ \${RHVER} = "7" ]; then
-                    sudo sed -i 's/mirrorlist/#mirrorlist/g' /etc/yum.repos.d/CentOS-* || true
-                    sudo sed -i 's|#\\s*baseurl=http://mirror.centos.org|baseurl=http://vault.centos.org|g' /etc/yum.repos.d/CentOS-* || true
-                    if [ -e "/etc/yum.repos.d/CentOS-SCLo-scl.repo" ]; then
-                        cat /etc/yum.repos.d/CentOS-SCLo-scl.repo
+            # Install only the tools that are missing: on Amazon Linux 2023 (docker-32gb)
+            # curl-minimal provides curl, and installing the curl package conflicts with it
+            PKGS=""
+            for tool in wget curl unzip; do
+                command -v \${tool} > /dev/null 2>&1 || PKGS="\${PKGS} \${tool}"
+            done
+            # Detect the package manager of the agent itself: on AWS the build steps run
+            # on docker-32gb agents, whose OS does not match the target platform (PLATFORM)
+            if [ -n "\${PKGS}" ]; then
+                if command -v apt-get > /dev/null 2>&1; then
+                    sudo apt-get update
+                    sudo apt-get -y install \${PKGS}
+                elif command -v yum > /dev/null 2>&1; then
+                    if [ "\$(rpm --eval %rhel)" = "7" ]; then
+                        sudo sed -i 's/mirrorlist/#mirrorlist/g' /etc/yum.repos.d/CentOS-* || true
+                        sudo sed -i 's|#\\s*baseurl=http://mirror.centos.org|baseurl=http://vault.centos.org|g' /etc/yum.repos.d/CentOS-* || true
                     fi
+                    sudo yum -y install \${PKGS}
                 fi
-                sudo yum -y install wget curl unzip
             fi
             curl https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip -o awscliv2.zip
             unzip awscliv2.zip
@@ -53,6 +59,8 @@ void buildStage(String DOCKER_OS, String STAGE_PARAM) {
             mkdir -p test
             wget --header="Authorization: token ${TOKEN}" --header="Accept: application/vnd.github.v3.raw" -O ps_builder.sh \$(echo ${GIT_REPO} | sed -re 's|github.com|api.github.com/repos|; s|\\.git\$||')/contents/build-ps/percona-server-5.7_builder.sh?ref=${BRANCH}
             sed -i "s|git clone \\\"\\\$REPO\\\"|git clone \$(echo ${GIT_REPO}| sed -re 's|github.com|${TOKEN}@github.com|') percona-server|g" ps_builder.sh
+            # vault.centos.org redirects http:// to https:// (301) and yum fails on the SCLo repos: use https:// for the CentOS 7 vault
+            sed -i 's|baseurl=http://vault.centos.org|baseurl=https://vault.centos.org|g' ps_builder.sh
             pwd -P
             export build_dir=\$(pwd -P)
             set -o xtrace
@@ -91,6 +99,13 @@ pipeline {
     agent {
         label params.CLOUD == 'Hetzner' ? 'docker-x64-min' : 'docker'
     }
+    // TokuDB/TokuBackup sources: fixed values, not shown on the job parameter list
+    environment {
+        PERCONAFT_REPO    = '0'
+        PERCONAFT_BRANCH  = 'Percona-Server-5.7.32-35'
+        TOKUBACKUP_REPO   = '0'
+        TOKUBACKUP_BRANCH = 'Percona-Server-5.7.32-35'
+    }
 parameters {
     choice(
          choices: [ 'Hetzner','AWS' ],
@@ -98,10 +113,6 @@ parameters {
          name: 'CLOUD' )
         string(defaultValue: 'https://github.com/percona/percona-server-private.git', description: 'github repository for build', name: 'GIT_REPO')
         string(defaultValue: 'release-5.7.44-52', description: 'Tag/Branch for percona-server repository', name: 'BRANCH')
-        string(defaultValue: '0', description: 'PerconaFT repository', name: 'PERCONAFT_REPO')
-        string(defaultValue: 'Percona-Server-5.7.32-35', description: 'Tag/Branch for PerconaFT repository', name: 'PERCONAFT_BRANCH')
-        string(defaultValue: '0', description: 'TokuBackup repository', name: 'TOKUBACKUP_REPO')
-        string(defaultValue: 'Percona-Server-5.7.32-35', description: 'Tag/Branch for TokuBackup repository', name: 'TOKUBACKUP_BRANCH')
         string(defaultValue: '1', description: 'RPM version', name: 'RPM_RELEASE')
         string(defaultValue: '1', description: 'DEB version', name: 'DEB_RELEASE')
         choice(
@@ -109,7 +120,7 @@ parameters {
             description: 'Set if required to build for noble OS',
             name: 'BUILD_NOBLE')
         choice(
-            choices: 'laboratory\ntesting\nexperimental\nrelease',
+            choices: 'testing\nexperimental\nlaboratory',
             description: 'Repo component to push packages to',
             name: 'COMPONENT')
     }
@@ -122,7 +133,7 @@ parameters {
     stages {
         stage('Create PS source tarball') {
             agent {
-                label params.CLOUD == 'Hetzner' ? 'docker-x64-min' : 'min-bionic-x64'
+                label params.CLOUD == 'Hetzner' ? 'docker-x64-min' : 'docker-32gb'
             }
             steps {
                 slackNotify("#releases-ci", "#00FF00", "🥷 [${JOB_NAME}]: starting build for ${BRANCH} - [${BUILD_URL}]")
@@ -151,7 +162,7 @@ parameters {
             parallel {
                 stage('Build PS generic source rpm') {
                     agent {
-                        label params.CLOUD == 'Hetzner' ? 'docker-x64-min' : 'min-centos-7-x64'
+                        label params.CLOUD == 'Hetzner' ? 'docker-x64-min' : 'docker-32gb'
                     }
                     steps {
                         cleanUpWS()
@@ -166,7 +177,7 @@ parameters {
                 }
                 stage('Build PS generic source deb') {
                     agent {
-                        label params.CLOUD == 'Hetzner' ? 'docker-x64-min' : 'min-bionic-x64'
+                        label params.CLOUD == 'Hetzner' ? 'docker-x64-min' : 'docker-32gb'
                     }
                     steps {
                         cleanUpWS()
@@ -185,7 +196,7 @@ parameters {
             parallel {
                 stage('Centos 7') {
                     agent {
-                        label params.CLOUD == 'Hetzner' ? 'docker-x64-min' : 'min-centos-7-x64'
+                        label params.CLOUD == 'Hetzner' ? 'docker-x64-min' : 'docker-32gb'
                     }
                     steps {
                         cleanUpWS()
@@ -199,7 +210,7 @@ parameters {
                 }
                 stage('Centos 8') {
                     agent {
-                        label params.CLOUD == 'Hetzner' ? 'docker-x64-min' : 'min-ol-8-x64'
+                        label params.CLOUD == 'Hetzner' ? 'docker-x64-min' : 'docker-32gb'
                     }
                     steps {
                         cleanUpWS()
@@ -213,7 +224,7 @@ parameters {
                 }
                 stage('Oracle Linux 9') {
                     agent {
-                        label params.CLOUD == 'Hetzner' ? 'docker-x64-min' : 'min-ol-9-x64'
+                        label params.CLOUD == 'Hetzner' ? 'docker-x64-min' : 'docker-32gb'
                     }
                     steps {
                         cleanUpWS()
@@ -227,7 +238,7 @@ parameters {
                 }
                 stage('Ubuntu Bionic(18.04)') {
                     agent {
-                        label params.CLOUD == 'Hetzner' ? 'docker-x64-min' : 'min-bionic-x64'
+                        label params.CLOUD == 'Hetzner' ? 'docker-x64-min' : 'docker-32gb'
                     }
                     steps {
                         cleanUpWS()
@@ -241,7 +252,7 @@ parameters {
                 }
                 stage('Ubuntu Focal(20.04)') {
                     agent {
-                        label params.CLOUD == 'Hetzner' ? 'docker-x64-min' : 'min-focal-x64'
+                        label params.CLOUD == 'Hetzner' ? 'docker-x64-min' : 'docker-32gb'
                     }
                     steps {
                         cleanUpWS()
@@ -255,7 +266,7 @@ parameters {
                 }
                 stage('Ubuntu Jammy(22.04)') {
                     agent {
-                        label params.CLOUD == 'Hetzner' ? 'docker-x64-min' : 'min-jammy-x64'
+                        label params.CLOUD == 'Hetzner' ? 'docker-x64-min' : 'docker-32gb'
                     }
                     steps {
                         cleanUpWS()
@@ -269,7 +280,7 @@ parameters {
                 }
                 stage('Ubuntu Noble(24.04)') {
                     agent {
-                        label params.CLOUD == 'Hetzner' ? 'docker-x64-min' : 'min-noble-x64'
+                        label params.CLOUD == 'Hetzner' ? 'docker-x64-min' : 'docker-32gb'
                     }
                     steps {
                         script {
@@ -289,7 +300,7 @@ parameters {
                 }
                 stage('Debian Buster(10)') {
                     agent {
-                        label params.CLOUD == 'Hetzner' ? 'docker-x64-min' : 'min-buster-x64'
+                        label params.CLOUD == 'Hetzner' ? 'docker-x64-min' : 'docker-32gb'
                     }
                     steps {
                         cleanUpWS()
@@ -303,7 +314,7 @@ parameters {
                 }
                 stage('Debian Bullseye(11)') {
                     agent {
-                        label params.CLOUD == 'Hetzner' ? 'docker-x64-min' : 'min-bullseye-x64'
+                        label params.CLOUD == 'Hetzner' ? 'docker-x64-min' : 'docker-32gb'
                     }
                     steps {
                         cleanUpWS()
@@ -317,7 +328,7 @@ parameters {
                 }
                 stage('Debian Bookworm(12)') {
                     agent {
-                        label params.CLOUD == 'Hetzner' ? 'docker-x64-min' : 'min-bookworm-x64'
+                        label params.CLOUD == 'Hetzner' ? 'docker-x64-min' : 'docker-32gb'
                     }
                     steps {
                         cleanUpWS()
@@ -331,7 +342,7 @@ parameters {
                 }
                 stage('Centos 7 tarball') {
                     agent {
-                        label params.CLOUD == 'Hetzner' ? 'docker-x64-min' : 'min-centos-7-x64'
+                        label params.CLOUD == 'Hetzner' ? 'docker-x64-min' : 'docker-32gb'
                     }
                     steps {
                         cleanUpWS()
@@ -344,7 +355,7 @@ parameters {
                 }
                 stage('Centos 7 debug tarball') {
                     agent {
-                        label params.CLOUD == 'Hetzner' ? 'docker-x64-min' : 'min-centos-7-x64'
+                        label params.CLOUD == 'Hetzner' ? 'docker-x64-min' : 'docker-32gb'
                     }
                     steps {
                         cleanUpWS()
@@ -357,7 +368,7 @@ parameters {
                 }
                 stage('Centos 8 tarball') {
                     agent {
-                        label params.CLOUD == 'Hetzner' ? 'docker-x64-min' : 'min-ol-8-x64'
+                        label params.CLOUD == 'Hetzner' ? 'docker-x64-min' : 'docker-32gb'
                     }
                     steps {
                         cleanUpWS()
@@ -370,7 +381,7 @@ parameters {
                 }
                 stage('Centos 8 debug tarball') {
                     agent {
-                        label params.CLOUD == 'Hetzner' ? 'docker-x64-min' : 'min-ol-8-x64'
+                        label params.CLOUD == 'Hetzner' ? 'docker-x64-min' : 'docker-32gb'
                     }
                     steps {
                         cleanUpWS()
@@ -383,7 +394,7 @@ parameters {
                 }
                 stage('Oracle Linux 9 tarball') {
                     agent {
-                        label params.CLOUD == 'Hetzner' ? 'docker-x64-min' : 'min-ol-9-x64'
+                        label params.CLOUD == 'Hetzner' ? 'docker-x64-min' : 'docker-32gb'
                     }
                     steps {
                         cleanUpWS()
@@ -396,7 +407,7 @@ parameters {
                 }
                 stage('Oracle Linux 9 debug tarball') {
                     agent {
-                        label params.CLOUD == 'Hetzner' ? 'docker-x64-min' : 'min-ol-9-x64'
+                        label params.CLOUD == 'Hetzner' ? 'docker-x64-min' : 'docker-32gb'
                     }
                     steps {
                         cleanUpWS()
@@ -409,7 +420,7 @@ parameters {
                 }
                 stage('Ubuntu Bionic tarball') {
                     agent {
-                        label params.CLOUD == 'Hetzner' ? 'docker-x64-min' : 'min-bionic-x64'
+                        label params.CLOUD == 'Hetzner' ? 'docker-x64-min' : 'docker-32gb'
                     }
                     steps {
                         cleanUpWS()
@@ -422,7 +433,7 @@ parameters {
                 }
                 stage('Ubuntu Bionic debug tarball') {
                     agent {
-                        label params.CLOUD == 'Hetzner' ? 'docker-x64-min' : 'min-bionic-x64'
+                        label params.CLOUD == 'Hetzner' ? 'docker-x64-min' : 'docker-32gb'
                     }
                     steps {
                         cleanUpWS()
@@ -435,7 +446,7 @@ parameters {
                 }
                 stage('Ubuntu Focal tarball') {
                     agent {
-                        label params.CLOUD == 'Hetzner' ? 'docker-x64-min' : 'min-focal-x64'
+                        label params.CLOUD == 'Hetzner' ? 'docker-x64-min' : 'docker-32gb'
                     }
                     steps {
                         cleanUpWS()
@@ -448,7 +459,7 @@ parameters {
                 }
                 stage('Ubuntu Focal debug tarball') {
                     agent {
-                        label params.CLOUD == 'Hetzner' ? 'docker-x64-min' : 'min-focal-x64'
+                        label params.CLOUD == 'Hetzner' ? 'docker-x64-min' : 'docker-32gb'
                     }
                     steps {
                         cleanUpWS()
@@ -461,7 +472,7 @@ parameters {
                 }
                 stage('Ubuntu Jammy tarball') {
                     agent {
-                        label params.CLOUD == 'Hetzner' ? 'docker-x64-min' : 'min-jammy-x64'
+                        label params.CLOUD == 'Hetzner' ? 'docker-x64-min' : 'docker-32gb'
                     }
                     steps {
                         cleanUpWS()
@@ -474,7 +485,7 @@ parameters {
                 }
                 stage('Ubuntu Jammy debug tarball') {
                     agent {
-                        label params.CLOUD == 'Hetzner' ? 'docker-x64-min' : 'min-jammy-x64'
+                        label params.CLOUD == 'Hetzner' ? 'docker-x64-min' : 'docker-32gb'
                     }
                     steps {
                         cleanUpWS()
@@ -487,7 +498,7 @@ parameters {
                 }
                 stage('Debian Buster tarball') {
                     agent {
-                        label params.CLOUD == 'Hetzner' ? 'docker-x64-min' : 'min-buster-x64'
+                        label params.CLOUD == 'Hetzner' ? 'docker-x64-min' : 'docker-32gb'
                     }
                     steps {
                         cleanUpWS()
@@ -500,7 +511,7 @@ parameters {
                 }
                 stage('Debian Buster debug tarball') {
                     agent {
-                        label params.CLOUD == 'Hetzner' ? 'docker-x64-min' : 'min-buster-x64'
+                        label params.CLOUD == 'Hetzner' ? 'docker-x64-min' : 'docker-32gb'
                     }
                     steps {
                         cleanUpWS()
@@ -513,7 +524,7 @@ parameters {
                 }
                 stage('Debian Bullseye tarball') {
                     agent {
-                        label params.CLOUD == 'Hetzner' ? 'docker-x64-min' : 'min-bullseye-x64'
+                        label params.CLOUD == 'Hetzner' ? 'docker-x64-min' : 'docker-32gb'
                     }
                     steps {
                         cleanUpWS()
@@ -526,7 +537,7 @@ parameters {
                 }
                 stage('Debian Bullseye debug tarball') {
                     agent {
-                        label params.CLOUD == 'Hetzner' ? 'docker-x64-min' : 'min-bullseye-x64'
+                        label params.CLOUD == 'Hetzner' ? 'docker-x64-min' : 'docker-32gb'
                     }
                     steps {
                         cleanUpWS()
@@ -539,7 +550,7 @@ parameters {
                 }
                 stage('Debian Bookworm tarball') {
                     agent {
-                        label params.CLOUD == 'Hetzner' ? 'docker-x64-min' : 'min-bookworm-x64'
+                        label params.CLOUD == 'Hetzner' ? 'docker-x64-min' : 'docker-32gb'
                     }
                     steps {
                         cleanUpWS()
@@ -552,7 +563,7 @@ parameters {
                 }
                 stage('Debian Bookworm debug tarball') {
                     agent {
-                        label params.CLOUD == 'Hetzner' ? 'docker-x64-min' : 'min-bookworm-x64'
+                        label params.CLOUD == 'Hetzner' ? 'docker-x64-min' : 'docker-32gb'
                     }
                     steps {
                         cleanUpWS()
@@ -567,7 +578,7 @@ parameters {
         }
         stage('Upload packages and tarballs from S3') {
             agent {
-                label params.CLOUD == 'Hetzner' ? 'docker-x64-min' : 'min-jammy-x64'
+                label params.CLOUD == 'Hetzner' ? 'docker-x64-min' : 'docker-32gb'
             }
             steps {
                 cleanUpWS()
@@ -593,7 +604,7 @@ parameters {
         }
         stage('Build docker container') {
             agent {
-                label params.CLOUD == 'Hetzner' ? 'launcher-x64' : 'min-buster-x64'
+                label params.CLOUD == 'Hetzner' ? 'launcher-x64' : 'min-focal-x64'
             }
             steps {
                 script {

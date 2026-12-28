@@ -89,7 +89,7 @@ pipeline {
                     echo ${START_NEW_BUILD}: build required
                 """
                 slackNotify("#releases-ci", "#00FF00", "🔔 [${JOB_NAME}]: new release tag ${TAG_NAME}[commit id: ${COMMIT_ID}] was detected, build will be started soon")
-                build job: 'hetzner-orchestrator-RELEASE', parameters: [
+                build job: 'orchestrator-RELEASE', parameters: [
                     string(name: 'CLOUD', value: 'Hetzner'),
                     string(name: 'BRANCH', value: TAG_NAME),
                     string(name: 'VERSION', value: VERSION),

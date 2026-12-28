@@ -21,7 +21,21 @@ void installCli(String PLATFORM) {
     """
 }
 
+// The SCLo repositories of the CentOS 7 vault return 403 for their package lists, and yum then
+// refuses to install anything (e.g. check-devel from EPEL). The PXC 5.7 RPM build does not need SCLo,
+// so let yum skip those repositories when they are unavailable. This block is inserted at the start
+// of switch_to_vault_repo() in pxc_57_builder.sh, which runs right after centos-release-scl is installed.
+void writeSclRepoFixBlock() {
+    writeFile file: 'scl_repo_fix_block.sh', text: '''    for repo in /etc/yum.repos.d/CentOS-SCLo-*.repo; do
+        if [ -f "${repo}" ] && ! grep -q '^skip_if_unavailable' "${repo}"; then
+            sed -i '/^\\[centos-sclo/a skip_if_unavailable=1' "${repo}"
+        fi
+    done
+'''
+}
+
 void buildStage(String DOCKER_OS, String STAGE_PARAM) {
+    writeSclRepoFixBlock()
     withCredentials([string(credentialsId: 'GITHUB_API_TOKEN', variable: 'TOKEN')]) {
         sh """
             set -o xtrace
@@ -29,6 +43,11 @@ void buildStage(String DOCKER_OS, String STAGE_PARAM) {
             wget --header="Authorization: token ${TOKEN}" --header="Accept: application/vnd.github.v3.raw" -O pxc_57_builder.sh \$(echo ${GIT_REPO} | sed -re 's|github.com|api.github.com/repos|; s|\\.git\$||')/contents/build-ps/pxc_57_builder.sh?ref=${GIT_BRANCH}
             sed -i "s|git clone --depth 1 --branch \\\$BRANCH \\\"\\\$REPO\\\"|git clone \$(echo ${GIT_REPO}| sed -re 's|github.com|${TOKEN}@github.com|') percona-xtradb-cluster|g" pxc_57_builder.sh
             grep "git clone" pxc_57_builder.sh
+            # vault.centos.org redirects http:// to https:// (301): use https:// for the CentOS 7 vault directly
+            sed -i 's|baseurl=http://vault.centos.org|baseurl=https://vault.centos.org|g' pxc_57_builder.sh
+            # Let yum skip the broken SCLo repositories: insert the fix at the start of switch_to_vault_repo()
+            awk 'FNR==NR { block = block \$0 "\\n"; next } { print } /^switch_to_vault_repo[(][)] *[{]/ { printf "%s", block }' scl_repo_fix_block.sh pxc_57_builder.sh > pxc_57_builder.sh.tmp && mv pxc_57_builder.sh.tmp pxc_57_builder.sh
+            grep -n -A7 '^switch_to_vault_repo()' pxc_57_builder.sh
             export build_dir=\$(pwd -P)
             docker run -u root -v \${build_dir}:\${build_dir} ${DOCKER_OS} sh -c "
                 set -o xtrace
@@ -61,15 +80,15 @@ pipeline {
             description: 'URL for percona-xtradb-cluster repository',
             name: 'GIT_REPO')
         string(
-            defaultValue: 'release-5.7.44.13',
+            defaultValue: 'release-5.7.44.15',
             description: 'Tag/Branch for percona-xtradb-cluster repository',
             name: 'GIT_BRANCH')
         string(
-            defaultValue: '13',
+            defaultValue: '15',
             description: 'RPM release value',
             name: 'RPM_RELEASE')
         string(
-            defaultValue: '13',
+            defaultValue: '15',
             description: 'DEB release value',
             name: 'DEB_RELEASE')
         string(
@@ -77,7 +96,7 @@ pipeline {
             description: 'XB Version value',
             name: 'XB_VERSION')
         string(
-            defaultValue: '13',
+            defaultValue: '15',
             description: 'BIN release value',
             name: 'BIN_RELEASE')
         string(

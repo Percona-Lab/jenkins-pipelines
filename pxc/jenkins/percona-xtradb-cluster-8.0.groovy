@@ -118,6 +118,8 @@ pipeline {
             choices: '#releases-ci\n#releases',
             description: 'Channel for notifications',
             name: 'SLACKNOTIFY')
+        string(defaultValue: 'https://github.com/percona/percona-docker', description: 'Dockerfiles source repository', name: 'REPO_DOCKER')
+        string(defaultValue: 'main', description: 'Tag/Branch for the percona-docker repository', name: 'REPO_DOCKER_BRANCH')
         string(
             defaultValue: '',
             description: 'Comma-separated list of build stages to run (e.g. "Oracle Linux 9,Oracle Linux 9 ARM"). Leave empty to run all stages.',
@@ -334,6 +336,8 @@ pipeline {
                           parameters: [
                               string(name: 'CLOUD', value: 'Hetzner'),
                               string(name: 'ORGANIZATION', value: 'perconalab'),
+                              string(name: 'REPO_DOCKER', value: "${REPO_DOCKER}"),
+                              string(name: 'REPO_DOCKER_BRANCH', value: "${REPO_DOCKER_BRANCH}"),
                               string(name: 'GIT_REPO', value: "${GIT_REPO}"),
                               string(name: 'GIT_BRANCH', value: "${GIT_BRANCH}"),
                               string(name: 'RPM_RELEASE', value: "${RPM_RELEASE}"),

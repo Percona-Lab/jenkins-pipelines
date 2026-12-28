@@ -442,6 +442,49 @@ pipeline {
                 sync2ProdAutoBuild(params.CLOUD, "pdps-8.0", COMPONENT)
             }
         }
+        stage('Build docker images') {
+            // The docker images install percona-orchestrator from the pdps-8.0 testing repository
+            // (percona-docker/orchestrator/Dockerfile: UBI 9, amd64 and arm64)
+            when {
+                expression { params.COMPONENT == 'testing' }
+            }
+            steps {
+                // Wait until the new EL9 packages for both architectures are published in pdps-8.0 testing
+                timeout(time: 90, unit: 'MINUTES') {
+                    sh '''
+                        PKG="percona-orchestrator-${VERSION}-${RPM_RELEASE}.el9"
+                        for attempt in $(seq 1 60); do
+                            FOUND=0
+                            for arch in x86_64 aarch64; do
+                                URL="https://repo.percona.com/pdps-8.0/yum/testing/9/RPMS/${arch}/${PKG}.${arch}.rpm"
+                                if curl -fsSIL --max-time 30 "${URL}" > /dev/null; then
+                                    echo "Found: ${URL}"
+                                    FOUND=$((FOUND + 1))
+                                else
+                                    echo "Not published yet: ${URL}"
+                                fi
+                            done
+                            if [ ${FOUND} -eq 2 ]; then
+                                exit 0
+                            fi
+                            echo "Attempt ${attempt}/60: waiting 60 seconds..."
+                            sleep 60
+                        done
+                        echo "ERROR: ${PKG} packages did not appear in the pdps-8.0 testing repository"
+                        exit 1
+                    '''
+                }
+                build job: 'hetzner-orchestrator-docker-build',
+                      parameters: [
+                          string(name: 'CLOUD', value: 'Hetzner'),
+                          string(name: 'ORGANIZATION', value: 'perconalab'),
+                          string(name: 'VERSION', value: "${VERSION}"),
+                          string(name: 'RPM_RELEASE', value: "${RPM_RELEASE}"),
+                          string(name: 'COMPONENT', value: 'testing')
+                      ],
+                      wait: false
+            }
+        }
 
     }
     post {

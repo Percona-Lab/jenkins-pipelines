@@ -130,8 +130,9 @@ pipeline {
                         fetchMysqlVersion()
                         withCredentials([string(credentialsId: 'GITHUB_API_TOKEN', variable: 'TOKEN')]) {
                         sh '''
-                            PXC_RELEASE=$(echo ${GIT_BRANCH} | sed 's/release-//g')
-                            PXC_MAJOR_RELEASE=$(echo ${GIT_BRANCH} | sed "s/release-//g" | sed "s/\\.//g" | awk '{print substr($0, 0, 2)}')
+                            . ./MYSQL_VERSION
+                            PXC_RELEASE="${MYSQL_VERSION_MAJOR}.${MYSQL_VERSION_MINOR}.${MYSQL_VERSION_PATCH}${MYSQL_VERSION_EXTRA}"
+                            PXC_MAJOR_RELEASE="${MYSQL_VERSION_MAJOR}${MYSQL_VERSION_MINOR}"
                             sudo apt-get -y install apparmor
                             sudo aa-status
                             sudo systemctl stop apparmor
@@ -150,7 +151,6 @@ pipeline {
                             sudo apt-get install -y qemu-system binfmt-support qemu-user-static
                             sudo qemu-system-x86_64 --version
                             sudo docker run --rm --privileged multiarch/qemu-user-static --reset -p yes
-                            . ./MYSQL_VERSION
                             git clone $(echo ${REPO_DOCKER} | sed -e "s|https://github.com/|https://x-access-token:${TOKEN}@github.com/|")
                             cd percona-docker
                             git checkout ${REPO_DOCKER_BRANCH}
@@ -196,14 +196,14 @@ pipeline {
                             sed -i "s:yum/release:yum/${COMPONENT}:g" Dockerfile
                             if [ ${PXC_MAJOR_RELEASE} != "80" ]; then
                                 sed -i "s/ENV PXB_VERSION.*/ENV PXB_VERSION ${MYSQL_VERSION_MAJOR}.${MYSQL_VERSION_MINOR}.${MYSQL_VERSION_PATCH}${MYSQL_VERSION_EXTRA}.${RPM_RELEASE}/g" Dockerfile
-                                sed -i "s/ENV PS_VERSION.*/ENV PS_VERSION ${MYSQL_VERSION_MAJOR}.${MYSQL_VERSION_MINOR}.${MYSQL_VERSION_PATCH}${MYSQL_VERSION_EXTRA}.${RPM_RELEASE}/g" Dockerfile
+                                # sed -i "s/ENV PS_VERSION.*/ENV PS_VERSION ${MYSQL_VERSION_MAJOR}.${MYSQL_VERSION_MINOR}.${MYSQL_VERSION_PATCH}${MYSQL_VERSION_EXTRA}.${RPM_RELEASE}/g" Dockerfile
                                 if [ ${PXC_MAJOR_RELEASE} != "84" ]; then
-                                    sed -i "s/ENV PXB_VERSION.*/ENV PXB_VERSION 9.7.1-1.rc1/g" Dockerfile
+                                    sed -i "s/ENV PXB_VERSION.*/ENV PXB_VERSION 9.7.2-4.1/g" Dockerfile
                                     sed -i "s/tools/pxb-97-lts/g" Dockerfile
                                     sed -i "s/ps-80/ps-97-lts/g" Dockerfile
                                     sed -i "s/pxc-80/pxc-97-lts/g" Dockerfile
                                 else
-                                    sed -i "s/ENV PXB_VERSION.*/ENV PXB_VERSION 8.4.0-6.1/g" Dockerfile
+                                    sed -i "s/ENV PXB_VERSION.*/ENV PXB_VERSION 8.4.0-8.1/g" Dockerfile
                                     sed -i "s/tools/pxb-84-lts/g" Dockerfile
                                     sed -i "s/ps-80/ps-84-lts/g" Dockerfile
                                     sed -i "s/pxc-80/pxc-84-lts/g" Dockerfile
@@ -381,8 +381,11 @@ stage('Check by trivy') {
 
                 def versionMap = [:]
                 mysqlVersion.split('\n').each { line ->
-                    def (key, value) = line.tokenize('=')
-                    versionMap[key.trim()] = value.trim().replaceAll('"', '')
+                    // split on the first '=' only; a key can have an empty value (e.g. MYSQL_VERSION_UPDATE=)
+                    def parts = line.split('=', 2)
+                    if (parts.length == 2 && parts[0].trim()) {
+                        versionMap[parts[0].trim()] = parts[1].trim().replaceAll('"', '')
+                    }
                 }
 
                 def MYSQL_VERSION_MAJOR = versionMap['MYSQL_VERSION_MAJOR']
