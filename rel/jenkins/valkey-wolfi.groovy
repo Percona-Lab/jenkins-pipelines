@@ -21,7 +21,8 @@ library changelog: false, identifier: 'lib@hetzner', retriever: modernSCM([
 // arm64: when the series' lock files pin aarch64 packages (or ARM64 is checked, for the relock that adds them), the
 // aarch64 packages are built on an Arm agent in parallel with the x86_64 ones, every image is one multi-arch index
 // (IMAGE_ARCHS=x86_64,aarch64: scanned, signed and attested per architecture), and before the push the Arm agent
-// rebuilds the images from the same packages and lock files (same digests required) and runs the image suites on arm64.
+// rebuilds the images from the same packages and lock files (same digests required) and runs the image and upgrade
+// suites on arm64.
 // Slack (#releases-ci): start, the images in perconalab (tags, digests), the approval request (who, until when), the
 // end (released, relock handed over, or which stage failed and why); a relock release ends by asking for its PR merge.
 // The repo's jenkins/README.md describes the keys and credentials. Parameters reach the shell steps as environment
@@ -342,7 +343,7 @@ pipeline {
                         }
                     }
                 }
-                stage('arm64: same images, image suites') {
+                stage('arm64: same images, image and upgrade suites') {
                     when {
                         // skipped stages must not wait for an Arm agent
                         beforeAgent true
@@ -367,7 +368,7 @@ pipeline {
                                 else echo "DIFFERENT: $(basename "$f" .digest): x86_64 agent $(cat "$f"), arm64 agent $(cat "$ours" 2>/dev/null)"; rc=1; fi
                             done
                             [ "$rc" -eq 0 ]
-                            make test-valkey test-bundle
+                            make test-valkey test-bundle test-upgrade
                         '''
                     }
                     post {
