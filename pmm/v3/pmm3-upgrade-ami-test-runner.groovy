@@ -202,7 +202,6 @@ pipeline {
                     sh '''
                         npm ci
                         npx playwright install chromium
-                        ansible-galaxy collection install ansible.utils
                     '''
                 }
             }
