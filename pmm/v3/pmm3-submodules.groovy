@@ -262,22 +262,20 @@ pipeline {
                           ref: "${env.CHANGE_BRANCH}",
                           inputs: [
                             pmm_server_image: "${IMAGE}", pmm_client_image: "${CLIENT_IMAGE}", sha: "${FB_COMMIT_HASH}",
-                            pmm_qa_branch: "${PMM_QA_GIT_BRANCH}", pmm_client_version: "${CLIENT_URL}"
+                            pmm_qa_branch: "${PMM_QA_GIT_BRANCH}", pmm_client_version: "${CLIENT_URL}",
+                            pmm_sha: readFile('apiCommitSha').trim()
                           ]
                         ]
-                        // GitHub rejects the dispatch when the feature build's branch has no such input yet.
-                        if (readFile('.github/workflows/pmm-qa-fb-checks.yml').contains('pmm_sha:')) {
-                            payload.inputs.pmm_sha = readFile('apiCommitSha').trim()
-                        }
                         writeFile(file: 'body.json', text: JsonOutput.toJson(payload))
                         // Trigger a workflow on GH to run tests
                         sh '''
                             REPO=$(echo $CHANGE_URL | cut -d '/' -f 4-5)
-                            curl -X POST \
+                            curl --fail -X POST \
                                 -H "Accept: application/vnd.github.v3+json" \
                                 -H "Authorization: token ${GITHUB_API_TOKEN}" \
                                 "https://api.github.com/repos/${REPO}/actions/workflows/pmm-qa-fb-checks.yml/dispatches" \
-                                -d @body.json
+                                -d @body.json \
+                                || { echo "FB Tests did not start. If the error above is 422, merge main into this feature build branch."; exit 1; }
                         '''
                     }
                 }
