@@ -244,7 +244,7 @@ pipeline {
         string(
             name: 'REQUESTED_BY',
             defaultValue: '',
-            description: 'Build that asks for the cluster. Jenkins merges queued builds with identical parameters, so two callers would share one cluster without it.'
+            description: 'Build that asks for the cluster.'
         )
         string(
             name: 'PMM_ADMIN_PASSWORD',
