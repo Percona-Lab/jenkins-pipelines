@@ -161,6 +161,11 @@ pipeline {
             description: 'Days to retain cluster before auto-deletion'
         )
         string(
+            name: 'REQUESTED_BY',
+            defaultValue: '',
+            description: 'Build that asks for the cluster. Jenkins merges queued builds with identical parameters, so two callers would share one cluster without it.'
+        )
+        string(
             name: 'PMM_ADMIN_PASSWORD',
             defaultValue: '',
             description: 'PMM admin password'
