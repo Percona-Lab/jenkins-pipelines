@@ -87,12 +87,8 @@ pipeline {
     }
     parameters {
         string(
-            defaultValue: "pmm-${versions[0]}",
-            description: 'Tag/Branch for pmm-qa repository used to set up the AMI instance before upgrade',
-            name: 'PMM_QA_PRE_UPGRADE_GIT_BRANCH')
-        string(
             defaultValue: 'main',
-            description: 'Tag/Branch for pmm-qa repository for the UI tests (Playwright in e2e_tests/)',
+            description: 'Tag/Branch of percona/pmm to take testing/ from',
             name: 'PMM_QA_GIT_BRANCH')
         string(
             defaultValue: upgradeAmiVersion,
@@ -142,22 +138,22 @@ pipeline {
                 checkout poll: false, scm: [
                     $class: 'GitSCM',
                     branches: [[name: PMM_QA_GIT_BRANCH]],
-                    userRemoteConfigs: [[url: 'https://github.com/percona/pmm-qa.git']],
+                    userRemoteConfigs: [[url: 'https://github.com/percona/pmm.git']],
                     extensions: [[$class: 'CloneOption', shallow: true, depth: 1]],
                 ]
 
                 sh '''
-                    sudo rm -rf /srv/pmm-qa
+                    sudo rm -rf /srv/pmm
                     sudo git clone --single-branch --depth 1 --branch ${PMM_QA_GIT_BRANCH} \
-                        https://github.com/percona/pmm-qa.git /srv/pmm-qa
-                    sudo chown -R ec2-user:ec2-user /srv/pmm-qa
+                        https://github.com/percona/pmm.git /srv/pmm
+                    sudo chown -R ec2-user:ec2-user /srv/pmm
                     sudo ln -sf /usr/bin/chromium-browser /usr/bin/chromium
                 '''
             }
         }
         stage('Start AMI server Instance') {
             steps {
-                runAMIStagingStart(AMI_TAG, PMM_QA_PRE_UPGRADE_GIT_BRANCH, SSH_KEY)
+                runAMIStagingStart(AMI_TAG, PMM_QA_GIT_BRANCH, SSH_KEY)
             }
         }
         stage('PMM Server sanity check') {
@@ -182,7 +178,7 @@ pipeline {
                     set -o errexit
                     set -o xtrace
 
-                    pushd /srv/pmm-qa/qa-integration/pmm_qa
+                    pushd /srv/pmm/testing/qa-integration/pmm_qa
                     echo "Setting docker based PMM clients"
                     mkdir -m 777 -p /tmp/backup_data
 
@@ -202,7 +198,7 @@ pipeline {
         }
         stage('Setup Dependencies and PMM Client') {
             steps {
-                dir('e2e_tests') {
+                dir('testing/e2e') {
                     sh '''
                         npm ci
                         npx playwright install chromium
@@ -216,14 +212,10 @@ pipeline {
                 script {
                     withCredentials([sshUserPrivateKey(credentialsId: 'aws-jenkins-admin', keyFileVariable: 'KEY_PATH', passphraseVariable: '', usernameVariable: 'USER')]) {
                         sh '''
-                            ssh -i "${KEY_PATH}" -o ConnectTimeout=1 -o StrictHostKeyChecking=no admin@${AMI_INSTANCE_IP} "bash -c '
-                                export PMM_VERSION=$(curl --location -k --user admin:\${ADMIN_PASSWORD} \${PMM_UI_URL}v1/server/version | jq -r \'.version\')
-                                echo \\${PMM_VERSION}
-                                echo "PMM Version is: \\${PMM_VERSION}"
-                                sudo chmod 755 /srv/pmm-qa/support_scripts/check_upgrade.py
-                                python3 /srv/pmm-qa/support_scripts/check_upgrade.py -v \\$PMM_VERSION -p pre
-                                '
-                            "
+                            PMM_VERSION=$(curl -ks --user "admin:${ADMIN_PASSWORD}" "${PMM_UI_URL}v1/server/version" | jq -r .version)
+                            echo "PMM Version is: ${PMM_VERSION}"
+                            ssh -i "${KEY_PATH}" -o ConnectTimeout=1 -o StrictHostKeyChecking=no admin@${AMI_INSTANCE_IP} \
+                                "python3 - -v ${PMM_VERSION} -p pre" < testing/scripts/check_upgrade.py
                         '''
                     }
                 }
@@ -232,7 +224,7 @@ pipeline {
         stage('Run pre upgrade UI tests') {
             steps {
                 withCredentials([aws(accessKeyVariable: 'BACKUP_LOCATION_ACCESS_KEY', credentialsId: 'BACKUP_E2E_TESTS', secretKeyVariable: 'BACKUP_LOCATION_SECRET_KEY'), aws(accessKeyVariable: 'AWS_ACCESS_KEY_ID', credentialsId: 'PMM_AWS_DEV', secretKeyVariable: 'AWS_SECRET_ACCESS_KEY')]) {
-                    dir('e2e_tests') {
+                    dir('testing/e2e') {
                         sh '''
                             CI=true npx playwright test --grep '@ami-ovf-pre-upgrade' --workers=1
                         '''
@@ -251,7 +243,7 @@ pipeline {
                     }
                     steps {
                         withCredentials([aws(accessKeyVariable: 'BACKUP_LOCATION_ACCESS_KEY', credentialsId: 'BACKUP_E2E_TESTS', secretKeyVariable: 'BACKUP_LOCATION_SECRET_KEY'), aws(accessKeyVariable: 'AWS_ACCESS_KEY_ID', credentialsId: 'PMM_AWS_DEV', secretKeyVariable: 'AWS_SECRET_ACCESS_KEY')]) {
-                            dir('e2e_tests') {
+                            dir('testing/e2e') {
                                 sh '''
                                     CI=true npx playwright test --grep '@pmm-upgrade'
                                 '''
@@ -311,7 +303,7 @@ pipeline {
                 }
                 sh 'timeout 300 bash -c \'while [[ "$(curl -k -s -o /dev/null -w \'\'%{http_code}\'\' \${PMM_URL}/v1/server/readyz)" != "200" ]]; do sleep 5; done\' || false'
                 withCredentials([aws(accessKeyVariable: 'BACKUP_LOCATION_ACCESS_KEY', credentialsId: 'BACKUP_E2E_TESTS', secretKeyVariable: 'BACKUP_LOCATION_SECRET_KEY'), aws(accessKeyVariable: 'AWS_ACCESS_KEY_ID', credentialsId: 'PMM_AWS_DEV', secretKeyVariable: 'AWS_SECRET_ACCESS_KEY')]) {
-                    dir('e2e_tests') {
+                    dir('testing/e2e') {
                         sh '''
                             CI=true npx playwright test --grep '@ami-ovf-post-upgrade'
                         '''
@@ -321,8 +313,8 @@ pipeline {
         }
         stage('Upgrade PMM client') {
             steps {
-                // pmm-qa's script upgrades every client container, restarts its agent and checks the version.
-                sh 'CLIENT_UPGRADE_REPOSITORY=${CLIENT_REPOSITORY} ./support_scripts/upgrade_clients.sh "${PMM_SERVER_LATEST}"'
+                // This script upgrades every client container, restarts its agent and checks the version.
+                sh 'CLIENT_UPGRADE_REPOSITORY=${CLIENT_REPOSITORY} ./testing/scripts/upgrade_clients.sh "${PMM_SERVER_LATEST}"'
             }
         }
         stage('Run post pmm client upgrade UI tests') {
@@ -331,7 +323,7 @@ pipeline {
             }
             steps {
                 withCredentials([aws(accessKeyVariable: 'BACKUP_LOCATION_ACCESS_KEY', credentialsId: 'BACKUP_E2E_TESTS', secretKeyVariable: 'BACKUP_LOCATION_SECRET_KEY'), aws(accessKeyVariable: 'AWS_ACCESS_KEY_ID', credentialsId: 'PMM_AWS_DEV', secretKeyVariable: 'AWS_SECRET_ACCESS_KEY')]) {
-                    dir('e2e_tests') {
+                    dir('testing/e2e') {
                         sh '''
                             CI=true npx playwright test --grep '@ami-ovf-post-upgrade'
                         '''
@@ -352,7 +344,7 @@ pipeline {
             }
         }
         failure {
-            archiveArtifacts artifacts: 'e2e_tests/playwright-report/**, e2e_tests/test-results/**', allowEmptyArchive: true
+            archiveArtifacts artifacts: 'testing/e2e/playwright-report/**, testing/e2e/test-results/**', allowEmptyArchive: true
         }
     }
 }

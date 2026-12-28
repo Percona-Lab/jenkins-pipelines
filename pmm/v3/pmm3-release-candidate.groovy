@@ -12,7 +12,6 @@ def pmm_submodules() {
     return [
         "pmm",
         "grafana",
-        "pmm-qa",
         "mysqld_exporter",
         "node_exporter",
         "postgres_exporter",
