@@ -239,6 +239,7 @@ pipeline {
                         unstash 'IMAGE'
                         unstash 'pmmQABranch'
                         unstash 'fbCommitSha'
+                        unstash 'apiCommitSha'
                         def IMAGE = sh(returnStdout: true, script: "cat results/docker/TAG").trim()
                         def CLIENT_IMAGE = sh(returnStdout: true, script: "cat results/docker/CLIENT_TAG").trim()
                         def FB_COMMIT_HASH = sh(returnStdout: true, script: "cat fbCommitSha").trim()
@@ -264,6 +265,10 @@ pipeline {
                             pmm_qa_branch: "${PMM_QA_GIT_BRANCH}", pmm_client_version: "${CLIENT_URL}"
                           ]
                         ]
+                        // GitHub rejects the dispatch when the feature build's branch has no such input yet.
+                        if (readFile('.github/workflows/pmm-qa-fb-checks.yml').contains('pmm_sha:')) {
+                            payload.inputs.pmm_sha = readFile('apiCommitSha').trim()
+                        }
                         writeFile(file: 'body.json', text: JsonOutput.toJson(payload))
                         // Trigger a workflow on GH to run tests
                         sh '''
