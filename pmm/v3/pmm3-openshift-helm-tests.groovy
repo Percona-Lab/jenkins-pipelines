@@ -41,7 +41,7 @@ pipeline {
             name: 'USE_ONDEMAND')
         string(
             defaultValue: 'main',
-            description: 'Tag/Branch for pmm-qa repository',
+            description: 'Tag/Branch of percona/pmm to take testing/ from',
             name: 'PMM_QA_GIT_BRANCH')
         string(
             defaultValue: 'latest',
@@ -69,29 +69,29 @@ pipeline {
                 script {
                     currentBuild.description = "OpenShift version ${env.OPENSHIFT_VERSION}. Image repo ${env.IMAGE_REPO}. Image tag ${env.IMAGE_TAG}"
                 }
-                // clean up workspace and fetch pmm-qa repository
+                // clean up workspace and fetch the pmm repository
                 deleteDir()
                 checkout poll: false, scm: [
                     $class: 'GitSCM',
                     branches: [[name: PMM_QA_GIT_BRANCH]],
-                    userRemoteConfigs: [[url: 'https://github.com/percona/pmm-qa.git']],
+                    userRemoteConfigs: [[url: 'https://github.com/percona/pmm.git']],
                     extensions: [[$class: 'CloneOption', shallow: true, depth: 1]],
                 ]
 
                 sh '''
-                    sudo mkdir -p /srv/pmm-qa || :
-                    sudo git clone --depth 1 --single-branch --branch \${PMM_QA_GIT_BRANCH} https://github.com/percona/pmm-qa.git /srv/pmm-qa
-                    sudo chmod -R 755 /srv/pmm-qa
+                    sudo mkdir -p /srv/pmm || :
+                    sudo git clone --depth 1 --single-branch --branch \${PMM_QA_GIT_BRANCH} https://github.com/percona/pmm.git /srv/pmm
+                    sudo chmod -R 755 /srv/pmm
 
                     sudo mkdir -p /opt/bats || :
                     sudo git clone https://github.com/bats-core/bats-core.git /opt/bats
                     sudo chmod -R 755 /opt/bats
                     sudo /opt/bats/install.sh /usr/local
 
-                    cd /srv/pmm-qa/k8s
+                    cd /srv/pmm/testing/k8s
                     sudo ./setup_bats_libs.sh
 
-                    sudo chown -R "$(id -un)":"$(id -gn)" /srv/pmm-qa
+                    sudo chown -R "$(id -un)":"$(id -gn)" /srv/pmm
 
                     # Install kubectl
                     bash -x ./install_k8s_tools.sh --kubectl --helm --sudo
@@ -144,8 +144,8 @@ pipeline {
             }
             steps {
                 sh """
-                    cd /srv/pmm-qa/k8s
-                    export BATS_LIB_PATH="/srv/pmm-qa/k8s/lib"
+                    cd /srv/pmm/testing/k8s
+                    export BATS_LIB_PATH="/srv/pmm/testing/k8s/lib"
                     export IMAGE_REPO=${IMAGE_REPO}
                     export IMAGE_TAG=${IMAGE_TAG}
                     export PMM_CHART_BRANCH=${PMM_CHART_BRANCH}

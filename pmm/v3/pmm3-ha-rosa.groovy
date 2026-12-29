@@ -242,6 +242,11 @@ pipeline {
             description: 'Days to retain cluster before auto-deletion'
         )
         string(
+            name: 'REQUESTED_BY',
+            defaultValue: '',
+            description: 'Build that asks for the cluster.'
+        )
+        string(
             name: 'PMM_ADMIN_PASSWORD',
             defaultValue: '',
             description: 'PMM admin password'

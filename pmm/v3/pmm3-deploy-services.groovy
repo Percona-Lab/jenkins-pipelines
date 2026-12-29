@@ -160,7 +160,7 @@ pipeline {
 
     // --- TECHNICAL/ADVANCED PARAMS ---
     string(name: 'WATCHTOWER_VERSION', defaultValue: 'perconalab/watchtower:dev-latest', description: 'WatchTower docker image (image-name:version-tag, e.g., perconalab/watchtower:dev-latest).')
-    string(name: 'PMM_QA_GIT_BRANCH', defaultValue: 'main', description: 'pmm-qa Git branch (used by provisioner scripts)')
+    string(name: 'PMM_QA_GIT_BRANCH', defaultValue: 'main', description: 'percona/pmm branch to take testing/ from (used by provisioner scripts)')
   }
 
   options {
@@ -365,8 +365,8 @@ pipeline {
               ]) {
                 sh '''
                   set -eu
-                  git clone --depth 1 --branch "${GR_QA_BRANCH}" https://github.com/percona/pmm-qa.git
-                  cd pmm-qa/e2e_tests
+                  git clone --depth 1 --branch "${GR_QA_BRANCH}" https://github.com/percona/pmm.git
+                  cd pmm/testing/e2e
                   curl -fsSL https://deb.nodesource.com/setup_22.x -o /tmp/nodesource-setup-22.sh
                   sudo -E bash /tmp/nodesource-setup-22.sh
                   sudo apt-get install -y nodejs gettext zip
@@ -378,7 +378,7 @@ pipeline {
                   echo $? > "${GR_WORKSPACE}/.playwright-exit"
                   set -e
                   cd "${GR_WORKSPACE}"
-                  zip -rq "${GR_ZIP_NAME}" pmm-qa/e2e_tests/screenshots
+                  zip -rq "${GR_ZIP_NAME}" pmm/testing/e2e/screenshots
                 '''
                 def playwrightExit = readFile('.playwright-exit').trim() as int
                 if (playwrightExit != 0) {
