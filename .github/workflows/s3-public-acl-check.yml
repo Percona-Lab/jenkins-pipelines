@@ -27,9 +27,8 @@ jobs:
 
       - name: Check
         run: |
-          # pmm/ keeps its public client uploads until the PMM bucket has a public prefix
-          if git grep -nE -- "--acl[ =]public-read|x-amz-acl:[[:space:]]*public-read|acl:[[:space:]]*['\"]public-read" -- ':!pmm/' ':!.github/'; then
+          if git grep -nE -- "--acl[ =]public-read|x-amz-acl:[[:space:]]*public-read|acl:[[:space:]]*['\"]public-read" -- ':!.github/'; then
             echo "::error::Upload without --acl public-read. Share an aws s3 presign link or the aws s3 cp command instead."
             exit 1
           fi
-          echo "No public S3 ACLs outside pmm/"
+          echo "No public S3 ACLs"
