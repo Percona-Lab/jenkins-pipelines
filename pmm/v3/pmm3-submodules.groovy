@@ -61,6 +61,17 @@ pipeline {
                     git submodule status
 
                     ${PATH_TO_SCRIPTS}/build-submodules
+
+                    # A feature build that still has the pmm-qa submodule takes its tests from there. Otherwise they
+                    # come from the pmm branch it builds, or from main for a fork or a branch without testing/.
+                    if ! git config -f .gitmodules submodule.pmm-qa.url > /dev/null; then
+                        cp apiBranch pmmQABranch
+                        api_url=$(cat apiURL)
+                        if [ "${api_url%.git}" != https://github.com/percona/pmm ] \
+                            || [ ! -d sources/pmm/src/github.com/percona/pmm/testing/e2e ]; then
+                            echo main > pmmQABranch
+                        fi
+                    fi
                 '''
                 }
                 script {

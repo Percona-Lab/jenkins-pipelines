@@ -73,11 +73,11 @@ void checkClientNodesAgentStatus(String VM_CLIENT_IP, PMM_QA_GIT_BRANCH) {
                 set -o errexit
                 set -o xtrace
                 echo "Checking Agent Status on Client Nodes";
-                sudo mkdir -p /srv/pmm-qa || :
-                sudo git clone --depth 1 --single-branch --branch $PMM_QA_GIT_BRANCH https://github.com/percona/pmm-qa.git /srv/pmm-qa || true
-                sudo chmod -R 755 /srv/pmm-qa
-                sudo chmod 755 /srv/pmm-qa/support_scripts/agent_status.py
-                python3 /srv/pmm-qa/support_scripts/agent_status.py
+                sudo mkdir -p /srv/pmm || :
+                sudo git clone --depth 1 --single-branch --branch $PMM_QA_GIT_BRANCH https://github.com/percona/pmm.git /srv/pmm || true
+                sudo chmod -R 755 /srv/pmm
+                sudo chmod 755 /srv/pmm/testing/scripts/agent_status.py
+                python3 /srv/pmm/testing/scripts/agent_status.py
             '
         """
     }
@@ -140,7 +140,7 @@ pipeline {
             name: 'USE_ONDEMAND')
         string(
             defaultValue: 'main',
-            description: 'Tag/Branch for pmm-qa repository',
+            description: 'Tag/Branch of percona/pmm to take testing/ from',
             name: 'PMM_QA_GIT_BRANCH')
         choice(
             choices: ['docker', 'ami'],
@@ -181,7 +181,7 @@ pipeline {
                 checkout poll: false, scm: [
                     $class: 'GitSCM',
                     branches: [[name: PMM_QA_GIT_BRANCH]],
-                    userRemoteConfigs: [[url: 'https://github.com/percona/pmm-qa.git']],
+                    userRemoteConfigs: [[url: 'https://github.com/percona/pmm.git']],
                     extensions: [[$class: 'CloneOption', shallow: true, depth: 1]],
                 ]
 
@@ -226,7 +226,7 @@ pipeline {
         }
         stage('Setup Node') {
             steps {
-                dir('e2e_tests') {
+                dir('testing/e2e') {
                     sh '''
                         curl -sL https://deb.nodesource.com/setup_22.x -o nodesource_setup.sh
                         sudo bash nodesource_setup.sh
@@ -257,7 +257,7 @@ pipeline {
                 timeout(time: 60, unit: "MINUTES")
             }
             steps {
-                dir('e2e_tests') {
+                dir('testing/e2e') {
                     sh '''
                         CI=true npx playwright test --grep '@gssapi-nightly'
                     '''
@@ -273,11 +273,11 @@ pipeline {
             '''
             script {
                 if (currentBuild.result == null || currentBuild.result == 'SUCCESS') {
-                    junit 'e2e_tests/output/junit.xml'
+                    junit 'testing/e2e/output/junit.xml'
                     slackSend botUser: true, channel: '#pmm-notifications', color: '#00FF00', message: "[${JOB_NAME}]: build finished - ${BUILD_URL}"
                     archiveArtifacts artifacts: 'logs.zip'
                 } else {
-                    junit 'e2e_tests/output/junit.xml'
+                    junit 'testing/e2e/output/junit.xml'
                     slackSend botUser: true, channel: '#pmm-notifications', color: '#FF0000', message: "[${JOB_NAME}]: build ${currentBuild.result} - ${BUILD_URL}"
                     archiveArtifacts artifacts: 'logs.zip'
                 }

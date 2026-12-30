@@ -42,7 +42,7 @@ pipeline {
     parameters {
         string(
             defaultValue: 'main',
-            description: 'Tag/Branch for pmm-qa repository',
+            description: 'Tag/Branch of percona/pmm to take testing/ from',
             name: 'PMM_QA_GIT_BRANCH')
         choice(
             choices: ['OpenShift', 'EKS'],
@@ -123,16 +123,21 @@ pipeline {
                     currentBuild.description = "HA backup/restore on ${params.CLUSTER_TYPE} ${clusterVersion}. Chart: ${params.HELM_CHART_BRANCH}. Server: ${params.DOCKER_VERSION}"
                 }
                 deleteDir()
-                git poll: false, branch: PMM_QA_GIT_BRANCH, url: 'https://github.com/percona/pmm-qa.git'
+                checkout poll: false, scm: [
+                    $class: 'GitSCM',
+                    branches: [[name: PMM_QA_GIT_BRANCH]],
+                    userRemoteConfigs: [[url: 'https://github.com/percona/pmm.git']],
+                    extensions: [[$class: 'CloneOption', shallow: true, depth: 1]],
+                ]
                 sh '''
-                    sudo rm -rf /srv/pmm-qa || :
-                    sudo mkdir -p /srv/pmm-qa
-                    sudo rsync -a ${WORKSPACE}/ /srv/pmm-qa/
-                    sudo chown -R ec2-user:ec2-user /srv/pmm-qa
+                    sudo rm -rf /srv/pmm || :
+                    sudo mkdir -p /srv/pmm
+                    sudo rsync -a ${WORKSPACE}/ /srv/pmm/
+                    sudo chown -R ec2-user:ec2-user /srv/pmm
 
                     sudo ln -s /usr/bin/chromium-browser /usr/bin/chromium || :
 
-                    bash -x /srv/pmm-qa/k8s/install_k8s_tools.sh --kubectl --helm --sudo
+                    bash -x /srv/pmm/testing/k8s/install_k8s_tools.sh --kubectl --helm --sudo
                     kubectl version --client
                     helm version --short
                 '''
@@ -150,7 +155,7 @@ pipeline {
                 stage('Install dependencies') {
                     steps {
                         sh '''
-                            pushd /srv/pmm-qa/e2e_tests
+                            pushd /srv/pmm/testing/e2e
                                 npm ci
                                 npx playwright install chromium
                             popd
@@ -233,7 +238,7 @@ pipeline {
                                 # mid-operation; nothing else runs helm on this cluster.
                                 kubectl delete secret -n pmm --ignore-not-found \
                                     -l 'owner=helm,status in (pending-install,pending-upgrade,pending-rollback)'
-                                /srv/pmm-qa/k8s/install_pmm_ha.sh \
+                                /srv/pmm/testing/k8s/install_pmm_ha.sh \
                                     --platform "${PLATFORM}" \
                                     --image "${DOCKER_VERSION}" \
                                     --chart-branch "${HELM_CHART_BRANCH}" \
@@ -270,7 +275,7 @@ pipeline {
             }
             steps {
                 sh '''
-                    pushd /srv/pmm-qa/qa-integration/pmm_qa
+                    pushd /srv/pmm/testing/qa-integration/pmm_qa
                         ./pmm-framework/pmm-framework \
                             --parallel \
                             --pmm-server-ip "${PMM_SERVER_ADDRESS}" \
@@ -288,7 +293,7 @@ pipeline {
             }
             steps {
                 sh '''
-                    pushd /srv/pmm-qa/e2e_tests
+                    pushd /srv/pmm/testing/e2e
                         export CI=true
                         export CHROMIUM_PATH=/usr/bin/chromium
                         npx playwright test --grep "${TAGS_FOR_TESTS}"
@@ -305,7 +310,7 @@ pipeline {
             }
             steps {
                 sh '''
-                    pushd /srv/pmm-qa/e2e_tests
+                    pushd /srv/pmm/testing/e2e
                         # Each run replaces output/junit.xml and playwright-report/.
                         mv output/junit.xml output/junit-backup-restore.xml
                         mv playwright-report playwright-report-backup-restore
@@ -343,13 +348,13 @@ pipeline {
                 if [ -n "${PMM_URL:-}" ]; then
                     curl --fail --max-time 120 --insecure "${PMM_URL}/logs.zip" --output logs.zip || rm -f logs.zip
                 fi
-                tar -zcvf playwright-report.tar.gz -C /srv/pmm-qa/e2e_tests \
+                tar -zcvf playwright-report.tar.gz -C /srv/pmm/testing/e2e \
                     playwright-report-backup-restore playwright-report || true
 
-                # The suite runs out of /srv/pmm-qa, but the junit step globs relative
+                # The suite runs out of /srv/pmm, but the junit step globs relative
                 # to the workspace, so the reports have to come back here.
                 mkdir -p ${WORKSPACE}/output
-                cp /srv/pmm-qa/e2e_tests/output/junit*.xml ${WORKSPACE}/output/ || true
+                cp /srv/pmm/testing/e2e/output/junit*.xml ${WORKSPACE}/output/ || true
             '''
             archiveArtifacts artifacts: 'cluster-state.txt, logs.zip, playwright-report.tar.gz', allowEmptyArchive: true
             junit testResults: 'output/junit*.xml', keepLongStdio: true, allowEmptyResults: true,
