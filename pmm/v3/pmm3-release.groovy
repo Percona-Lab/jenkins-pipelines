@@ -3,6 +3,11 @@ library changelog: false, identifier: 'lib@master', retriever: modernSCM([
     remote: 'https://github.com/Percona-Lab/jenkins-pipelines.git'
 ]) _
 
+library changelog: false, identifier: 'v3lib@master', retriever: modernSCM(
+  scm: [$class: 'GitSCMSource', remote: 'https://github.com/Percona-Lab/jenkins-pipelines.git'],
+  libraryPath: 'pmm/v3/'
+)
+
 // <commit>/<build> of the last client autobuild that the RC job published to testing for pmm-VERSION.
 def lastRcClientBuild(String arch) {
     def found = ''
@@ -470,6 +475,14 @@ ENDSSH
                 deleteDir()
             }
         }
+        stage('Start PMM Extensions release') {
+            steps {
+                script {
+                    env.EXTENSIONS_RELEASE = startExtensionsRelease('stable', env.VERSION)
+                    echo "PMM Extensions: ${env.EXTENSIONS_RELEASE}"
+                }
+            }
+        }
         stage('Refresh website') {
             steps {
                 sh """
@@ -530,7 +543,7 @@ ENDSSH
         success {
             slackSend botUser: true, channel: '#pmm', color: '#00FF00', message: "[${JOB_NAME}]: PMM ${VERSION} was released! :rocket:\nBuild URL: ${BUILD_URL}\nCVE Scan Report: ${env.SCAN_REPORT_URL}"
             slackSend botUser: true, channel: '#releases', color: '#00FF00', message: "[${JOB_NAME}]: PMM ${VERSION} was released! :rocket:\nBuild URL: ${BUILD_URL}\nCVE Scan Report: ${env.SCAN_REPORT_URL}"
-            slackSend botUser: true, channel: '#pmm-internal', color: '#00FF00', message: "[${JOB_NAME}]: PMM ${VERSION} was released! :rocket:\nBuild URL: ${BUILD_URL}\nCVE Scan Report: ${env.SCAN_REPORT_URL}"
+            slackSend botUser: true, channel: '#pmm-internal', color: '#00FF00', message: "[${JOB_NAME}]: PMM ${VERSION} was released! :rocket:\nBuild URL: ${BUILD_URL}\nCVE Scan Report: ${env.SCAN_REPORT_URL}\nExtensions: ${env.EXTENSIONS_RELEASE}"
             // Its checks that need the Version Service and Helm release PRs merged wait for them.
             build job: 'pmm3-post-release-testing', wait: false, parameters: [
                 string(name: 'PMM_VERSION', value: params.VERSION),
