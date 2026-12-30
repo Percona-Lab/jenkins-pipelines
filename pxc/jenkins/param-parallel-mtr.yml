@@ -139,7 +139,7 @@
         description: "Suites to be ran on worker 8 when FULL_MTR is no"
     - string:
         name: MTR_ARGS
-        default: --unit-tests-report --big-test --mem
+        default: --unit-tests-report --big-test --mem --testcase-timeout=120
         description: "mysql-test-run.pl options, for options like: --big-test --only-big-test --nounit-tests --unit-tests-report"
     - string:
         name: MTR_STANDALONE_TESTS
@@ -158,7 +158,6 @@
         choices: 
           - "Hetzner"
           - "AWS"
-          - "Valgrind_docker_host"
         description: "Host provider for Jenkins workers"          
     axes:
       - axis:
@@ -184,8 +183,8 @@
       - project: pxc-8.0-pipeline-parallel-mtr
         current-parameters: true
         predefined-parameters: |
-          DOCKER_OS=${DOCKER_OS}
-          CMAKE_BUILD_TYPE=${CMAKE_BUILD_TYPE}
+          DOCKER_OS=${{DOCKER_OS}}
+          CMAKE_BUILD_TYPE=${{CMAKE_BUILD_TYPE}}
         block: true
         block-thresholds:
           build-step-failure-threshold: FAILURE
@@ -196,10 +195,10 @@
     - copyartifact:
         project: pxc-8.0-pipeline-parallel-mtr
         which-build: specific-build
-        build-number: "${TRIGGERED_BUILD_NUMBERS_pxc_8_0_pipeline_parallel_mtr}"
+        build-number: "${{TRIGGERED_BUILD_NUMBERS_pxc_8_0_pipeline_parallel_mtr}}"
         do-not-fingerprint: true
     - shell: |
-        echo "${TRIGGERED_BUILD_NUMBERS_pxc_8_0_pipeline_parallel_mtr}" > PIPELINE_BUILD_NUMBER
+        echo "${{TRIGGERED_BUILD_NUMBERS_pxc_8_0_pipeline_parallel_mtr}}" > PIPELINE_BUILD_NUMBER
     publishers:
     - junit:
         results: "**/*.xml"
