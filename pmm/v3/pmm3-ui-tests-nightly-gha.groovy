@@ -121,7 +121,7 @@ pipeline {
             name: 'USE_ONDEMAND')
         string(
             defaultValue: 'main',
-            description: 'Tag/Branch for pmm-qa repository (used both for the GH workflow ref and the client setup checkout inside the workers).',
+            description: 'Tag/Branch of percona/pmm to take testing/ from (used both for the GH workflow ref and the client setup checkout inside the workers).',
             name: 'PMM_QA_GIT_BRANCH')
         choice(
             choices: ['docker', 'ami', 'helm', 'ha'],
@@ -173,7 +173,7 @@ pipeline {
                 checkout poll: false, scm: [
                     $class: 'GitSCM',
                     branches: [[name: PMM_QA_GIT_BRANCH]],
-                    userRemoteConfigs: [[url: 'https://github.com/percona/pmm-qa.git']],
+                    userRemoteConfigs: [[url: 'https://github.com/percona/pmm.git']],
                     extensions: [[$class: 'CloneOption', shallow: true, depth: 1]],
                 ]
                 slackSend botUser: true, channel: '#pmm-notifications', color: '#0000FF', message: "[${JOB_NAME}]: build started - ${BUILD_URL}"
@@ -264,7 +264,7 @@ pipeline {
                              }
                            }')
 
-                        echo "Dispatching nightly-e2e-tests-matrix.yml on percona/pmm-qa (ref=${PMM_QA_GIT_BRANCH}) with body: ${BODY}"
+                        echo "Dispatching qa-nightly-e2e-tests-matrix.yml on percona/pmm (ref=${PMM_QA_GIT_BRANCH}) with body: ${BODY}"
 
                         # Capture the timestamp BEFORE dispatching so we can disambiguate
                         # the new run from any in-flight runs.
@@ -274,21 +274,21 @@ pipeline {
                             -H "Authorization: token ${GH_TOKEN}" \
                             -H "Accept: application/vnd.github+json" \
                             -H "X-GitHub-Api-Version: 2022-11-28" \
-                            "https://api.github.com/repos/percona/pmm-qa/actions/workflows/nightly-e2e-tests-matrix.yml/dispatches" \
+                            "https://api.github.com/repos/percona/pmm/actions/workflows/qa-nightly-e2e-tests-matrix.yml/dispatches" \
                             -d "${BODY}"
 
-                        chmod +x .github/scripts/wait-for-gh-run.sh .github/scripts/wait-for-gh-run-completion.sh
+                        chmod +x testing/scripts/ci/wait-for-gh-run.sh testing/scripts/ci/wait-for-gh-run-completion.sh
 
-                        RUN_ID=$(.github/scripts/wait-for-gh-run.sh \
-                            "percona/pmm-qa" \
-                            "nightly-e2e-tests-matrix.yml" \
+                        RUN_ID=$(testing/scripts/ci/wait-for-gh-run.sh \
+                            "percona/pmm" \
+                            "qa-nightly-e2e-tests-matrix.yml" \
                             "${PMM_QA_GIT_BRANCH}" \
                             "${DISPATCH_AT}" \
                             "${VM_IP}")
                         echo "GH Actions run id: ${RUN_ID}"
                         echo "${RUN_ID}" > gh_run_id.txt
 
-                        .github/scripts/wait-for-gh-run-completion.sh "percona/pmm-qa" "${RUN_ID}"
+                        testing/scripts/ci/wait-for-gh-run-completion.sh "percona/pmm" "${RUN_ID}"
                     '''
                 }
             }
@@ -334,7 +334,7 @@ pipeline {
             script {
                 def runId = ''
                 try { runId = readFile('gh_run_id.txt').trim() } catch (ignored) {}
-                def runLink = runId ? "https://github.com/percona/pmm-qa/actions/runs/${runId}" : "(GH run id not captured)"
+                def runLink = runId ? "https://github.com/percona/pmm/actions/runs/${runId}" : "(GH run id not captured)"
                 slackSend botUser: true, channel: '#pmm-notifications', color: '#FF0000',
                     message: "[${JOB_NAME}]: build ${currentBuild.result} - ${BUILD_URL}\nGH Actions run: ${runLink}"
             }

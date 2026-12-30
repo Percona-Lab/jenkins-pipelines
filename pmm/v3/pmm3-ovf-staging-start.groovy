@@ -29,11 +29,11 @@ pipeline {
             name: 'OVA_VERSION')
         string(
             defaultValue: 'main',
-            description: 'Tag/Branch for pmm-qa repository',
+            description: 'Tag/Branch of percona/pmm to take testing/ from',
             name: 'PMM_QA_GIT_BRANCH')
         string(
             defaultValue: '',
-            description: 'Commit hash for pmm-qa branch',
+            description: 'Commit hash on that branch',
             name: 'PMM_QA_GIT_COMMIT_HASH')
         string(
             defaultValue: '',
@@ -153,15 +153,14 @@ pipeline {
                                 echo PMM_ENABLE_TELEMETRY=0 >> /home/admin/.config/systemd/user/pmm-server.env
                                 systemctl --user restart pmm-server
                                 timeout 300 bash -c "until curl -ksf -o /dev/null https://127.0.0.1/v1/server/readyz; do sleep 5; done"
-                                sudo mkdir -p /srv/pmm-qa || :
+                                sudo mkdir -p /srv/pmm || :
                                 set -x
-                                pushd /srv/pmm-qa
-                                    sudo git clone --single-branch --branch ${PMM_QA_GIT_BRANCH} https://github.com/percona/pmm-qa.git .
+                                pushd /srv/pmm
+                                    sudo git clone --filter=blob:none --single-branch --branch ${PMM_QA_GIT_BRANCH} https://github.com/percona/pmm.git .
                                     sudo git checkout ${PMM_QA_GIT_COMMIT_HASH}
                                     sudo curl -O https://raw.githubusercontent.com/Percona-QA/percona-qa/master/get_download_link.sh
                                     sudo chmod 755 get_download_link.sh
                                 popd
-                                sudo chmod 755 /srv/pmm-qa/pmm-tests/pmm-framework.sh
                                 set +x
                             '
                         """
