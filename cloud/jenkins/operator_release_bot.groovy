@@ -8,7 +8,7 @@
 // RELEASE auto (the default) works on every release-X.Y.Z branch of the operator repo without a vX.Y.Z tag,
 // so a new release needs no change here. An empty RELEASE pauses the bot.
 
-def QA = 'jvpasinatto,eleo007,valmiranogueira' // GitHub logins allowed /accept-failure and /count-run
+def QA = 'jvpasinatto,eleo007,valmiranogueira,DhruthiKV' // GitHub logins allowed /accept-failure and /count-run
 def BOTS = [
     'psmdbo-release-bot': [
         operator: 'psmdb',
