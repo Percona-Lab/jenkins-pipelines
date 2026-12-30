@@ -13,14 +13,13 @@ def call(operatingSystems, moleculeDir) {
               (params.product_to_test == 'pxb_innovation' && params.server_to_test == 'ms-80') ||
               (params.scenario_to_test == 'kmip' && params.server_to_test == 'ms_innovation') ||
               (params.scenario_to_test == 'kms' && params.server_to_test == 'ms_innovation') ||
-              (params.REPO_TYPE == 'PRO' && params.product_to_test == 'pxb_84' && "${os}" == 'debian-11' ) ||
+              (params.product_to_test == 'pxb_84' && ("${os}" == 'debian-11' || "${os}" == 'debian-11-arm') ) ||
               (params.REPO_TYPE == 'PRO' && params.product_to_test == 'pxb_84' && "${os}" == 'ubuntu-focal' ) ||
               (params.REPO_TYPE == 'PRO' && params.product_to_test == 'pxb_84' && "${os}" == 'rhel-8-arm' ) ||
               (params.REPO_TYPE == 'PRO' && params.product_to_test == 'pxb_84' && "${os}" == 'rhel-8' ) ||
               (params.REPO_TYPE == 'PRO' && params.product_to_test == 'pxb_84' && "${os}" == 'oracle-8' ) ||
               (params.REPO_TYPE == 'NORMAL' && params.product_to_test == 'pxb_80' && "${os}" == 'debian-13-arm' ) ||
               (params.REPO_TYPE == 'NORMAL' && params.product_to_test == 'pxb_80' && "${os}" == 'debian-13' ) ||
-              (params.server_to_test == 'ms-84' && params.product_to_test == 'pxb_84' && "${os}" == 'debian-11-arm' ) ||
               (params.server_to_test == 'ms-84' && params.product_to_test == 'pxb_84' && "${os}" == 'debian-12-arm' ) ||
               (params.server_to_test == 'ms-84' && params.product_to_test == 'pxb_84' && "${os}" == 'rhel-9-arm' ) ||
               (params.server_to_test == 'ms-84' && params.product_to_test == 'pxb_84' && "${os}" == 'rhel-8-arm' ) ||
