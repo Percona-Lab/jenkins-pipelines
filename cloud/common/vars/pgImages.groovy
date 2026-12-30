@@ -91,8 +91,8 @@ List prepareRuns(Map cfg) {
     def clusters = []
     def runs = []
     def platformVersion = cfg.base.platform_version
-    // ARM64 images run only demand-backup in a hotfix release (CLOUD-1015). select-tests.sh has no
-    // rule for this yet. Use it here once tests.yaml has one.
+    // ARM64 images run only demand-backup in a hotfix release (CLOUD-1015). It is set here because the
+    // arm-smoke suite of tests.yaml has more tests, and older release branches do not have that suite.
     def testList = (cfg.testSuite == 'auto' && !cfg.testList?.trim()) ? 'demand-backup' : cfg.testList
 
     for (image in parseImages(cfg.images)) {
