@@ -18,7 +18,7 @@ String jenkinsAgentLabel() {
 
 pipeline {
     parameters {
-        choice(name: 'TEST_SUITE', choices: ['release', 'pg-smoke', 'pr', 'minikube', 'run-release.csv', 'run-community.csv', 'run-pr.csv', 'run-minikube.csv'], description: 'Test suite from e2e-tests/tests.yaml (select-tests.sh; pg-smoke = short run for images a full run already covers). Community images: set PILLAR_VERSION to N-community, their test skips apply by themselves. A branch without select-tests.sh uses e2e-tests/run-<suite>.csv (run-community.csv for N-community). Used only if TEST_LIST is empty.')
+        choice(name: 'TEST_SUITE', choices: ['release', 'minikube', 'pr', 'pg-smoke', 'arm-smoke'], description: 'Suite from e2e-tests/tests.yaml, as in select-tests.sh (arm-smoke: use with ARCH arm64). Community images: set PILLAR_VERSION to N-community, their test skips apply by themselves. A branch without select-tests.sh reads e2e-tests/run-<suite>.csv (run-community.csv for N-community). Used only if TEST_LIST is empty.')
         text(name: 'TEST_LIST', defaultValue: '', description: 'List of tests to run separated by new line')
         choice(name: 'IGNORE_PREVIOUS_RUN', choices: ['NO', 'YES'], description: 'Ignore passed tests in previous run (run all)')
         choice(name: 'PILLAR_VERSION', choices: ['none', '14', '14-postgis', '14-community', '15', '15-postgis', '15-community', '16', '16-postgis', '16-community', '17', '17-postgis', '17-community', '18', '18-postgis', '18-community', '19', '19-postgis', '19-community'], description: 'For release runs. PG version to test. Use -postgis or -community to select those images from release_versions. PostgreSQL 19 community supports UBI9 only.')
