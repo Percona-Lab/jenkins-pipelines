@@ -99,6 +99,11 @@ boolean anyStageRequested(List<String> stages) {
     return !requested || requested.any { stages.contains(it) }
 }
 
+// Debian 11 packages are built for 8.0 only. XB_VERSION_MINOR is set by the source tarball stage.
+boolean bullseyePackagesSupported() {
+    return XB_VERSION_MINOR == '0'
+}
+
 // Parallel steps of the stage 'Build PXB RPMs/DEBs/Binary tarballs'.
 // They are created here, outside of the declarative pipeline block, to keep that block
 // below the JVM method size limit ("Method too large").
@@ -383,6 +388,10 @@ def buildPxbPackagesStages(String AWS_STASH_PATH) {
                 echo 'Skipped: not in BUILD_STAGES filter'
                 return
             }
+            if (!bullseyePackagesSupported()) {
+                echo "Skipped: Debian 11 packages are built for 8.0 only, detected ${XB_VERSION_MAJOR}.${XB_VERSION_MINOR}"
+                return
+            }
             node(params.CLOUD == 'Hetzner' ? 'docker-x64' : 'docker-32gb') {
                 if (env.FIPSMODE == 'YES') {
                     echo "The step is skipped"
@@ -401,6 +410,10 @@ def buildPxbPackagesStages(String AWS_STASH_PATH) {
         stage('Debian Bullseye(11) ARM') {
             if (!shouldRunStage('Debian Bullseye(11) ARM')) {
                 echo 'Skipped: not in BUILD_STAGES filter'
+                return
+            }
+            if (!bullseyePackagesSupported()) {
+                echo "Skipped: Debian 11 packages are built for 8.0 only, detected ${XB_VERSION_MAJOR}.${XB_VERSION_MINOR}"
                 return
             }
             node(params.CLOUD == 'Hetzner' ? 'docker-aarch64' : 'docker-32gb-aarch64') {
@@ -1051,7 +1064,7 @@ pipeline {
                     """
                     }
                     echo "Start Minitests for PXB"                
-                    package_tests_pxb(minitestNodes)
+                    package_tests_pxb(bullseyePackagesSupported() ? minitestNodes : minitestNodes - 'min-bullseye-x64')
                     if("${mini_test_error}" == "True"){
                         error "NOT TRIGGERING PACKAGE TESTS AND INTEGRATION TESTS DUE TO MINITEST FAILURE !!"
                     }else{

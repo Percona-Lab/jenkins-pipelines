@@ -241,6 +241,7 @@ def call(Map args = [:]) {
             image: 'debian:bullseye', arch: 'x64', buildType: 'deb',
             flags: '--build_deb=1 --with_zenfs=1',
             fipsFlags: null, skipInFips: true,
+            versionConstraint: [[major: '8', minor: '0']],
         ],
         [
             name: 'Debian Bookworm(12)',
@@ -287,6 +288,7 @@ def call(Map args = [:]) {
             image: 'debian:bullseye', arch: 'aarch64', buildType: 'deb',
             flags: '--build_deb=1 --with_zenfs=1',
             fipsFlags: null, skipInFips: true,
+            versionConstraint: [[major: '8', minor: '0']],
         ],
         [
             name: 'Debian Bookworm(12) ARM',
@@ -409,7 +411,8 @@ def call(Map args = [:]) {
                     def minor = env.MYSQL_VERSION_MINOR
                     def allowed = versionConstraint.any { vc -> vc.major == major && vc.minor == minor }
                     if (!allowed) {
-                        echo "Skipping '${stageName}' (requires PS version 8.4.x or 9.7.x, detected ${major}.${minor})"
+                        def required = versionConstraint.collect { vc -> "${vc.major}.${vc.minor}.x" }.join(' or ')
+                        echo "Skipping '${stageName}' (requires PS version ${required}, detected ${major}.${minor})"
                         return
                     }
                 }
