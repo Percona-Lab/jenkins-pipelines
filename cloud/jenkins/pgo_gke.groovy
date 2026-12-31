@@ -18,7 +18,7 @@ String jenkinsAgentLabel() {
 
 pipeline {
     parameters {
-        choice(name: 'TEST_SUITE', choices: ['run-release.csv', 'run-community.csv', 'run-distro.csv'], description: 'Choose test suite from file (e2e-tests/run-*), used only if TEST_LIST not specified.')
+        choice(name: 'TEST_SUITE', choices: ['release', 'minikube', 'pr', 'pg-smoke', 'arm-smoke'], description: 'Suite from e2e-tests/tests.yaml, as in select-tests.sh (arm-smoke: use with ARCH arm64). Community images: set PILLAR_VERSION to N-community, their test skips apply by themselves. A branch without select-tests.sh reads e2e-tests/run-<suite>.csv (run-community.csv for N-community). Used only if TEST_LIST is empty.')
         text(name: 'TEST_LIST', defaultValue: '', description: 'List of tests to run separated by new line')
         choice(name: 'IGNORE_PREVIOUS_RUN', choices: ['NO', 'YES'], description: 'Ignore passed tests in previous run (run all)')
         choice(name: 'ARCH', choices: ['amd64', 'arm64'], description: 'Architecture')

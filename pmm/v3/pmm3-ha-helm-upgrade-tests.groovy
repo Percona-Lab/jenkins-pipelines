@@ -30,6 +30,7 @@ void runEKSClusterCreate(String k8sVersion) {
         booleanParam(name: 'DEPLOY_PMM', value: false),
         booleanParam(name: 'ENABLE_EXTERNAL_ACCESS', value: false),
         string(name: 'RETENTION_DAYS', value: '1'),
+        string(name: 'REQUESTED_BY', value: env.BUILD_TAG),
     ]
 
     env.PLATFORM = 'eks'
@@ -47,6 +48,7 @@ void runOpenShiftClusterCreate(String ocpVersion) {
         booleanParam(name: 'DEPLOY_PMM', value: false),
         booleanParam(name: 'ENABLE_EXTERNAL_ACCESS', value: false),
         string(name: 'RETENTION_DAYS', value: '1'),
+        string(name: 'REQUESTED_BY', value: env.BUILD_TAG),
     ]
 
     env.PLATFORM = 'openshift'
