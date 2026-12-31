@@ -36,9 +36,13 @@ void uploadFileToS3(String SRC_FILE_PATH, String DST_DIRECTORY, String DST_FILE_
         sh """
             retry=0
             S3_PATH=${S3_ROOT_DIR}/${DST_DIRECTORY}/${DST_FILE_NAME}
-            until [ \$retry -eq ${MAX_S3_RETRIES} ] || aws s3 cp --no-progress ${SRC_FILE_PATH} \$S3_PATH; do
-                sleep 5
+            until aws s3 cp --no-progress ${SRC_FILE_PATH} \$S3_PATH; do
                 retry=\$((retry+1))
+                if [ \$retry -ge ${MAX_S3_RETRIES} ]; then
+                    echo "ERROR: upload of ${SRC_FILE_PATH} to \$S3_PATH failed ${MAX_S3_RETRIES} times"
+                    exit 1
+                fi
+                sleep 5
             done
         """
     }
