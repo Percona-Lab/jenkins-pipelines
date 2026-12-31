@@ -198,6 +198,16 @@ cp -ra ${WORKDIR}/runtime_output_directory ${INSTALL_DIR}/usr/local/${PRODUCT_FU
 cp -ra ${WORKDIR}/library_output_directory ${INSTALL_DIR}/usr/local/${PRODUCT_FULL}/
 cp -ra ${WORKDIR}/plugin_output_directory ${INSTALL_DIR}/usr/local/${PRODUCT_FULL}/
 
+# Unit tests linked with the bundled ICU load ICU data files from the source
+# tree, using a path fixed at compile time. Test workers have no source tree,
+# so ship the data together with the path the tests expect it at.
+if compgen -G "${SOURCEDIR}/extra/icu/icudt*" > /dev/null; then
+    ICU_DATA_PKG_DIR=${INSTALL_DIR}/usr/local/${PRODUCT_FULL}/unittest_icu_data
+    mkdir -p ${ICU_DATA_PKG_DIR}
+    cp -ra ${SOURCEDIR}/extra/icu/icudt* ${ICU_DATA_PKG_DIR}/
+    echo "${SOURCEDIR}/extra/icu" > ${ICU_DATA_PKG_DIR}/ICU_DATA_DIR
+fi
+
 
 # Add needed temporary packages here, but then rebuild docker images
 # and remove from here

@@ -373,6 +373,26 @@ if [[ $UNIT_TESTS == "1" ]]; then
     cat /proc/meminfo
     start=`date +%s`
 
+    # Unit tests linked with the bundled ICU load ICU data files from the
+    # source tree of the build, which does not exist on this worker. The build
+    # ships the data and the expected path in the tarball: put it in place for
+    # the run and remove it afterwards.
+    ICU_DATA_PKG_DIR=${WORKDIR_ABS}/PXC/unittest_icu_data
+    ICU_DATA_CREATED_DIR=""
+    if [[ -f ${ICU_DATA_PKG_DIR}/ICU_DATA_DIR ]]; then
+        ICU_DATA_DIR=$(cat ${ICU_DATA_PKG_DIR}/ICU_DATA_DIR)
+        if [[ -n "${ICU_DATA_DIR}" && ! -e "${ICU_DATA_DIR}" ]]; then
+            # remember the topmost directory we create, to remove only that
+            ICU_DATA_CREATED_DIR=${ICU_DATA_DIR}
+            while [[ ! -e "$(dirname "${ICU_DATA_CREATED_DIR}")" ]]; do
+                ICU_DATA_CREATED_DIR=$(dirname "${ICU_DATA_CREATED_DIR}")
+            done
+            sudo mkdir -p "${ICU_DATA_DIR}" || :
+            sudo cp -r ${ICU_DATA_PKG_DIR}/icudt* "${ICU_DATA_DIR}/" || :
+            sudo chmod -R a+rX "${ICU_DATA_CREATED_DIR}" || :
+        fi
+    fi
+
     env MTR_BUILD_THREAD=auto ./mysql-test-run.pl \
         --parallel=${PARALLEL} \
         --result-file \
@@ -383,6 +403,10 @@ if [[ $UNIT_TESTS == "1" ]]; then
         --max-test-fail=0 \
         --junit-output=${WORKDIR_ABS}/junit_${suiteNoSlash}.xml \
         --junit-package="${DOCKER_OS}.${CMAKE_BUILD_TYPE}.${suiteNoSlash}" || true
+
+    if [[ -n "${ICU_DATA_CREATED_DIR}" ]]; then
+        sudo rm -rf "${ICU_DATA_CREATED_DIR}" || :
+    fi
 
     ln -s $PWD/var $PWD/var_${suiteNoSlash}
     rsync -a -L --prune-empty-dirs --include '*/' --include '*.err' --exclude '*' $PWD/var_${suiteNoSlash} $PWD/mtr_var
