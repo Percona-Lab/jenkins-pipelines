@@ -154,8 +154,16 @@ pipeline {
                                 gunzip < build.log.gz > build.log
                                 set +x
                                 : > public_url
+                                # A build of a private repository lists only the authenticated download command
+                                PRESIGN=yes
+                                if echo "${GIT_REPO}" | grep -Eq 'post-eol|private|eol-dev'; then
+                                    PRESIGN=no
+                                fi
                                 for KEY in $(aws s3 ls s3://pxb-build-cache/${BUILD_TAG}/ | awk '{print $4}'); do
-                                    URL=$(aws s3 presign --region us-west-2 --expires-in 604800 s3://pxb-build-cache/${BUILD_TAG}/${KEY} 2>/dev/null) || URL="aws s3 cp s3://pxb-build-cache/${BUILD_TAG}/${KEY} ."
+                                    URL="aws s3 cp s3://pxb-build-cache/${BUILD_TAG}/${KEY} ."
+                                    if [ "${PRESIGN}" = yes ]; then
+                                        URL=$(aws s3 presign --region us-west-2 --expires-in 604800 s3://pxb-build-cache/${BUILD_TAG}/${KEY} 2>/dev/null) || URL="aws s3 cp s3://pxb-build-cache/${BUILD_TAG}/${KEY} ."
+                                    fi
                                     echo "${KEY} - ${URL}" >> public_url
                                 done
                             '''
