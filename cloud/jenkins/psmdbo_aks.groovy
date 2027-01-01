@@ -92,6 +92,7 @@ pipeline {
                         operator              : 'psmdb',
                         platform              : 'aks',
                         platform_version      : PLATFORM_VER,
+                        node_count            : 4,
                         region                : params.AKS_LOCATION ?: getLocation(JOB_NAME),
                         cluster_wide          : CLUSTER_WIDE,
                         tests_per_cluster     : TESTS_PER_CLUSTER,
