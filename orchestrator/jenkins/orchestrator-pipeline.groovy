@@ -1,7 +1,26 @@
-JENKINS_SCRIPTS_BRANCH = 'master'
-JENKINS_SCRIPTS_REPO = 'https://github.com/Percona-Lab/jenkins-pipelines'
-LABEL = 'docker-32gb'
-MICRO_LABEL = 'micro-amazon'
+import groovy.transform.Field
+
+@Field String LABEL = 'docker-32gb'
+@Field String MICRO_LABEL = 'micro-amazon'
+
+void checkoutProduct(String kind) {
+    deleteDir()
+    def scripts = checkout scm
+    def branch = params.JENKINS_SCRIPTS_BRANCH
+    if (scripts.GIT_URL != params.JENKINS_SCRIPTS_REPO ||
+        !(scripts.GIT_BRANCH in [branch, "origin/${branch}".toString(), "refs/heads/${branch}".toString()])) {
+        error 'The pipeline source differs from the requested scripts repository or branch'
+    }
+    if (!scripts.GIT_COMMIT || (env.SCRIPTS_SHA && env.SCRIPTS_SHA != scripts.GIT_COMMIT)) {
+        error 'The scripts revision is missing or changed between checkouts'
+    }
+    env.SCRIPTS_SHA = scripts.GIT_COMMIT
+    // The token is bound only while the product is cloned. Tests never see it.
+    withCredentials([string(credentialsId: 'JNKPercona', variable: 'JNKPercona_token')]) {
+        sh "./orchestrator/local/checkout ${kind}"
+    }
+    archiveArtifacts artifacts: "checkout-proof/${kind}.json", followSymlinks: false
+}
 
 if (params.CLOUD == 'Hetzner') {
     LABEL = 'docker-x64'
@@ -27,25 +46,15 @@ pipeline {
         stage('Integration Tests') {
             agent { label LABEL }
             steps {
-                git branch: JENKINS_SCRIPTS_BRANCH, url: JENKINS_SCRIPTS_REPO
-                echo 'Run Orchestrator integration tests'
-                sh '''
-                    # sudo is needed for better node recovery after compilation failure
-                    # if building failed on compilation stage directory will have files owned by docker user
-                    sudo git reset --hard
-                    sudo git clean -xdf
-                    sudo rm -rf sources
-                    ./orchestrator/local/checkout
-                    export RESULT_FILE=${WORKSPACE}/integration-tests.result
-                    ./orchestrator/local/run-integration-tests
-                '''
+                checkoutProduct('integration')
+                sh './orchestrator/local/run-integration-tests'
                 script {
-                    env.INTEGRATION_TESTS_RESULT = sh(returnStdout: true, script: "cat ${WORKSPACE}/integration-tests.result").trim()
-                    echo "INTEGRATION_TESTS_RESULT: ${env.INTEGRATION_TESTS_RESULT}"
-                    if (env.INTEGRATION_TESTS_RESULT == 'UNSTABLE' || env.INTEGRATION_TESTS_RESULT == 'FAILURE') {
-                        catchError(stageResult: env.INTEGRATION_TESTS_RESULT, buildResult: null) {
-                            error 'Tests unstable or failed'
-                        }                    
+                    def result = readFile('integration-tests.result').trim()
+                    echo "INTEGRATION_TESTS_RESULT: ${result}"
+                    if (result == 'UNSTABLE') {
+                        unstable('integration tests were unstable')
+                    } else if (result != 'SUCCESS') {
+                        error 'integration tests failed'
                     }
                 }
             }
@@ -54,44 +63,18 @@ pipeline {
         stage('System Tests') {
             agent { label LABEL }
             steps {
-                git branch: JENKINS_SCRIPTS_BRANCH, url: JENKINS_SCRIPTS_REPO
-                echo 'Run Orchestrator system tests'
-                sh '''
-                    # sudo is needed for better node recovery after compilation failure
-                    # if building failed on compilation stage directory will have files owned by docker user
-                    sudo git reset --hard
-                    sudo git clean -xdf
-                    sudo rm -rf sources
-                    ./orchestrator/local/checkout
-                    export RESULT_FILE=${WORKSPACE}/system-tests.result
-                    ./orchestrator/local/run-system-tests
-                '''
+                checkoutProduct('system')
+                sh './orchestrator/local/run-system-tests'
                 script {
-                    env.SYSTEM_TESTS_RESULT = sh(returnStdout: true, script: "cat ${WORKSPACE}/system-tests.result").trim()
-                    echo "SYSTEM_TESTS_RESULT: ${env.SYSTEM_TESTS_RESULT}"
-                    if (env.SYSTEM_TESTS_RESULT == 'UNSTABLE' || env.SYSTEM_TESTS_RESULT == 'FAILURE') {
-                        catchError(stageResult: env.SYSTEM_TESTS_RESULT, buildResult: null) {
-                            error 'Tests unstable or failed'
-                        }                    
+                    def result = readFile('system-tests.result').trim()
+                    echo "SYSTEM_TESTS_RESULT: ${result}"
+                    if (result == 'UNSTABLE') {
+                        unstable('system tests were unstable')
+                    } else if (result != 'SUCCESS') {
+                        error 'system tests failed'
                     }
                 }
             }
-        }
-    }
-    post {
-        always {
-            script {
-                // According to the documentation, build result can only get worse, so the following will work
-                if (env.INTEGRATION_TESTS_RESULT == 'UNSTABLE' || env.SYSTEM_TESTS_RESULT == 'UNSTABLE') {                
-                    currentBuild.result = 'UNSTABLE'
-                }
-                if (env.INTEGRATION_TESTS_RESULT == 'FAILURE' || env.SYSTEM_TESTS_RESULT == 'FAILURE') {                
-                    currentBuild.result = 'FAILURE'
-                }
-            }
-            sh '''
-                echo Finish: \$(date -u "+%s")
-            '''
         }
     }
 }

@@ -1,40 +1,85 @@
-#!/bin/bash
+#!/usr/bin/python3 -I
+"""Clone a branch or tag once and record the commit before running any product code."""
 
-#  possible vars:
-#      GIT_REPO
-#      BRANCH
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
 
-set -o errexit
-set -o xtrace
+ROOT = Path(__file__).resolve().parents[2]
+SOURCES = ROOT / "orchestrator/sources"
+PRODUCT = SOURCES / "orchestrator"
+SHA = re.compile(r"[0-9a-f]{40}")
+# Jenkins binds the JNKPercona credential to this variable around the checkout only.
+TOKEN = "JNKPercona_token"
+# Git runs this helper when github.com asks for a login, for example for a private repository.
+# The helper reads the token from the environment, so the token never appears in a URL,
+# in a command line or in the clone's .git/config.
+AUTH = (
+    "-c",
+    "credential.helper=",
+    "-c",
+    "credential.https://github.com.helper="
+    f'!f() {{ test "$1" = get && echo username=x-access-token && echo "password=${{{TOKEN}}}"; }}; f',
+)
 
 
-ROOT_DIR=$(cd $(dirname $0)/..; pwd -P)/sources
+def auth():
+    return AUTH if os.getenv(TOKEN) else ()
 
-if [ ! -d "${ROOT_DIR}" ]; then
-    mkdir -p ${ROOT_DIR}
-fi
 
-# ==================== orchestrator ====================
+def git(directory, *args):
+    return subprocess.check_output(["git", "-c", "core.hooksPath=/dev/null", *args], cwd=directory, text=True).strip()
 
-ORCHESTRATOR_ROOT_DIR="${ROOT_DIR}/orchestrator"
 
-sudo rm -rf ${ORCHESTRATOR_ROOT_DIR}
+def checkout(stage):
+    if stage not in ("cve", "integration", "system"):
+        raise SystemExit("Unknown checkout stage")
+    expected = os.getenv("EXPECTED_SHA", "")
+    if expected and not SHA.fullmatch(expected):
+        raise SystemExit("EXPECTED_SHA must be a full lowercase commit SHA")
+    repository = os.getenv("GIT_REPO") or "https://github.com/percona/orchestrator.git"
+    if not re.fullmatch(r"(?:https://github\.com/|git@github\.com:)[\w.-]+/[\w.-]+/?", repository):
+        raise SystemExit("GIT_REPO must be a GitHub repository URL without credentials")
+    branch = os.getenv("BRANCH") or "master"
+    ref = re.sub(r"^refs/(?:heads|tags)/", "", branch)
+    git(ROOT, "check-ref-format", "--branch", ref)
+    # A prior checkout must never supply objects, scripts or files to this run.
+    SOURCES.mkdir()
+    if SHA.fullmatch(ref):
+        git(ROOT, *auth(), "clone", "--no-checkout", "--", repository, str(PRODUCT))
+        git(PRODUCT, "checkout", "--detach", ref)
+    else:
+        git(ROOT, *auth(), "clone", "--branch", ref, "--", repository, str(PRODUCT))
+    actual = git(PRODUCT, "rev-parse", "--verify", "HEAD^{commit}")
+    if not SHA.fullmatch(actual) or (expected and expected != actual):
+        raise SystemExit(f"EXPECTED_SHA {expected} differs from checkout {actual}")
+    if git(PRODUCT, "status", "--porcelain", "--ignored", "--untracked-files=all"):
+        raise SystemExit("The product checkout has local changes")
+    scripts = git(ROOT, "rev-parse", "--verify", "HEAD^{commit}")
+    if os.getenv("SCRIPTS_SHA", scripts) != scripts:
+        raise SystemExit("The scripts checkout changed before verification")
+    proof = {
+        "schema": 1,
+        "stage": stage,
+        "repository": repository,
+        "branch": branch,
+        "expected_sha": expected,
+        "sha": actual,
+        "scripts_sha": scripts,
+        "build_number": os.environ["BUILD_NUMBER"],
+    }
+    directory = ROOT / "checkout-proof"
+    if directory.is_symlink():
+        raise SystemExit("Invalid checkout proof directory")
+    directory.mkdir(exist_ok=True)
+    with (directory / f"{stage}.json").open("x", encoding="utf-8") as output:
+        json.dump(proof, output, sort_keys=True)
+        output.write("\n")
+    print(f"Verified {stage} checkout {actual} using scripts {scripts}")
 
-git clone "${GIT_REPO:-https://github.com/percona/orchestrator.git}" "${ORCHESTRATOR_ROOT_DIR}"
 
-pushd $ORCHESTRATOR_ROOT_DIR
-    if [ -n "${GIT_REPO}" ]; then
-        git remote set-url origin "${GIT_REPO}"
-        git fetch --all
-    fi
-
-    git reset --hard
-    git clean -xdf
-
-    if [ -n "${BRANCH}" ]; then
-        git checkout "${BRANCH}"
-    fi
-    if [ -n "${GIT_REPO}" -a -n "${BRANCH}" ]; then
-        git pull origin ${BRANCH}
-    fi
-popd
+if __name__ == "__main__":
+    checkout(sys.argv[1])
