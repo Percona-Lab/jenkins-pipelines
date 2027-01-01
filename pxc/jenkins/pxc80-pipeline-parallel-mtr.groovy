@@ -312,9 +312,18 @@ void setupTestSuitesSplit() {
             # Check if split contain all suites
             curl \${RAW_VERSION_LINK}/${BRANCH}/mysql-test/mysql-test-run.pl -o ${WORKSPACE}/mysql-test-run.pl
             chmod +x ${WORKSPACE}/suites-groups.sh
+
+            # Valgrind builds use a dedicated suites split if the split script defines one.
+            # Otherwise they use the split of their build type, like every other build.
+            SUITES_SPLIT_TYPE="${CMAKE_BUILD_TYPE}"
+            if [[ "${ANALYZER_OPTS}" == *WITH_VALGRIND=ON* ]] && grep -q '"Valgrind"' ${WORKSPACE}/suites-groups.sh; then
+                SUITES_SPLIT_TYPE="Valgrind"
+            fi
+            echo "Using suites split for: \${SUITES_SPLIT_TYPE}"
+
             set +e
             echo "Check if suites list is consistent with the one specified in mysql-test-run.pl"
-            ${WORKSPACE}/suites-groups.sh check ${WORKSPACE}/mysql-test-run.pl ${CMAKE_BUILD_TYPE}
+            ${WORKSPACE}/suites-groups.sh check ${WORKSPACE}/mysql-test-run.pl \${SUITES_SPLIT_TYPE}
             CHECK_RESULT=\$?
             set -e
             echo "CHECK_RESULT: \${CHECK_RESULT}"
@@ -328,7 +337,7 @@ void setupTestSuitesSplit() {
             source ${WORKSPACE}/suites-groups.sh
             # Call set_suites() function if exists
             if [[ \$(type -t set_suites) == function ]]; then
-                set_suites ${CMAKE_BUILD_TYPE}
+                set_suites \${SUITES_SPLIT_TYPE}
             fi
 
             for i in 1 2 3 4 5 6 7 8; do
