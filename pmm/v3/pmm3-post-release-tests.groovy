@@ -688,8 +688,7 @@ ENDSSH
                 if (params.NOTIFY_INVESTIGATOR != false && params.PMM_QA_GIT_BRANCH == 'main') {
                     def version = env.PMM_SERVER_LATEST ?: params.PMM_VERSION
                     node(params.USE_ONDEMAND != false ? 'agent-amd64-ondemand' : 'agent-amd64') {
-                        fireRoutine('Investigator routine', 'INVESTIGATOR_ROUTINE',
-                            "PMM ${version} post-release tests failed: ${env.BUILD_URL}\n\n" +
+                        def text = "PMM ${version} post-release tests failed: ${env.BUILD_URL}\n\n" +
                             "Find the root cause of each failed stage. For a test or setup bug, fix it, then re-run " +
                             "pmm3-post-release-testing with PMM_VERSION=${version}, PMM_QA_GIT_BRANCH set to your fix branch " +
                             "and NOTIFY_INVESTIGATOR=false until it is green, and only then open the fix PR. That PR joins " +
@@ -697,7 +696,9 @@ ENDSSH
                             "When you finish, post exactly this one line, nothing else, with " +
                             "\"\${CLAUDE_PLUGIN_ROOT}/scripts/slack-bot.sh\" post '#qa-automation' -\n" +
                             "  PMM ${version} post-release investigation finished: <N> test bug, <N> setup bug, " +
-                            "<N> product bug, <N> unstable. PRs: <links or none>")
+                            "<N> product bug, <N> unstable. PRs: <links or none>"
+                        fireRoutine('Investigator routine', 'INVESTIGATOR_ROUTINE', text)
+                        sendPmmEvent('ci_failure', [source: 'post-release', text: text])
                     }
                 }
             }

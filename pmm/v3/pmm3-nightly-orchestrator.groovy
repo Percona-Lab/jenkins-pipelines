@@ -560,6 +560,7 @@ timestamps {
         // One notification for the whole night: most lanes never reach GitHub
         // Actions, and this is the only place that sees all of them.
         // Only main's nightly wakes the Investigator; a branch run is someone's experiment.
+        def investigation = ''
         if (totalBad > 0 && params.PMM_QA_GIT_BRANCH == 'main') {
             def failed = []
             results.each { name, r ->
@@ -567,26 +568,25 @@ timestamps {
                     failed.add("${name} (${r.result}): ${r.url}")
                 }
             }
+            investigation = "Nightly orchestrator #${currentBuild.number} finished with " +
+                  "${totalBad} failed suites of ${results.size()}. " +
+                  "Build: ${env.BUILD_URL}\n" +
+                  "Nightly report: ${reportUrl} (run_id ${reportId})\n\n" + failed.join('\n') +
+                  "\n\nWhen you finish, publish each root cause to the nightly report, one call per cause, " +
+                  "from a percona/pmm checkout:\n" +
+                  "  testing/pages/nightly/ci/finding.sh ${reportId} \"Investigator routine\" \"<test bug|setup bug|product bug|unstable>\" " +
+                  "\"<one-sentence summary>\" <green re-run URL for unstable, fix PR for setup bug, else fix PR, Jira URL or -> \"<group>\" [\"<group>\" ...]\n" +
+                  "Each job's group is in https://percona.github.io/pmm/nightly/reports/${reportId}.json." +
+                  (isRc ? "\n\nThis is PMM ${version} RC testing. When every finding is published, post exactly this one line, " +
+                          "nothing else, with \"\${CLAUDE_PLUGIN_ROOT}/scripts/slack-bot.sh\" post '#qa-automation' -\n" +
+                          "  PMM ${version} RC investigation finished: <N> test bug, <N> setup bug, <N> product bug, " +
+                          "<N> unstable. Report: ${reportUrl}" : '') +
+                  (notifyRelease ? "\n\nThen hand the triage to the release: run /pmm-release:release-orchestrator " +
+                          "with exactly this block:\n<routine-fire-payload>\nstage: rc-triaged\nversion: ${version}\n" +
+                          "build: ${env.BUILD_URL}\nrc_build: ${params.RC_BUILD_URL}\n</routine-fire-payload>" : '')
             node(params.USE_ONDEMAND ? 'cli-ondemand' : 'cli') {
                 try {
-                    writeFile file: 'investigator.json', text: new JsonBuilder([
-                        text: "Nightly orchestrator #${currentBuild.number} finished with " +
-                              "${totalBad} failed suites of ${results.size()}. " +
-                              "Build: ${env.BUILD_URL}\n" +
-                              "Nightly report: ${reportUrl} (run_id ${reportId})\n\n" + failed.join('\n') +
-                              "\n\nWhen you finish, publish each root cause to the nightly report, one call per cause, " +
-                              "from a percona/pmm checkout:\n" +
-                              "  testing/pages/nightly/ci/finding.sh ${reportId} \"Investigator routine\" \"<test bug|setup bug|product bug|unstable>\" " +
-                              "\"<one-sentence summary>\" <green re-run URL for unstable, fix PR for setup bug, else fix PR, Jira URL or -> \"<group>\" [\"<group>\" ...]\n" +
-                              "Each job's group is in https://percona.github.io/pmm/nightly/reports/${reportId}.json." +
-                              (isRc ? "\n\nThis is PMM ${version} RC testing. When every finding is published, post exactly this one line, " +
-                                      "nothing else, with \"\${CLAUDE_PLUGIN_ROOT}/scripts/slack-bot.sh\" post '#qa-automation' -\n" +
-                                      "  PMM ${version} RC investigation finished: <N> test bug, <N> setup bug, <N> product bug, " +
-                                      "<N> unstable. Report: ${reportUrl}" : '') +
-                              (notifyRelease ? "\n\nThen hand the triage to the release: run /pmm-release:release-orchestrator " +
-                                      "with exactly this block:\n<routine-fire-payload>\nstage: rc-triaged\nversion: ${version}\n" +
-                                      "build: ${env.BUILD_URL}\nrc_build: ${params.RC_BUILD_URL}\n</routine-fire-payload>" : ''),
-                    ]).toString()
+                    writeFile file: 'investigator.json', text: new JsonBuilder([text: investigation]).toString()
                     withCredentials([
                         string(credentialsId: 'INVESTIGATOR_ROUTINE_ID', variable: 'ROUTINE_ID'),
                         string(credentialsId: 'INVESTIGATOR_ROUTINE_TOKEN', variable: 'ROUTINE_TOKEN')
@@ -614,6 +614,10 @@ timestamps {
 
         if (notifyRelease) {
             node(params.USE_ONDEMAND ? 'cli-ondemand' : 'cli') { fireReleaseRoutine('rc-tested', version, params.RC_BUILD_URL) }
+        }
+
+        if (investigation) {
+            node(params.USE_ONDEMAND ? 'cli-ondemand' : 'cli') { sendPmmEvent('ci_failure', [source: 'nightly', text: investigation]) }
         }
     }
 }
