@@ -239,6 +239,7 @@ pipeline {
                         unstash 'IMAGE'
                         unstash 'pmmQABranch'
                         unstash 'fbCommitSha'
+                        unstash 'apiCommitSha'
                         def IMAGE = sh(returnStdout: true, script: "cat results/docker/TAG").trim()
                         def CLIENT_IMAGE = sh(returnStdout: true, script: "cat results/docker/CLIENT_TAG").trim()
                         def FB_COMMIT_HASH = sh(returnStdout: true, script: "cat fbCommitSha").trim()
@@ -261,14 +262,15 @@ pipeline {
                           ref: "${env.CHANGE_BRANCH}",
                           inputs: [
                             pmm_server_image: "${IMAGE}", pmm_client_image: "${CLIENT_IMAGE}", sha: "${FB_COMMIT_HASH}",
-                            pmm_qa_branch: "${PMM_QA_GIT_BRANCH}", pmm_client_version: "${CLIENT_URL}"
+                            pmm_qa_branch: "${PMM_QA_GIT_BRANCH}", pmm_client_version: "${CLIENT_URL}",
+                            pmm_sha: readFile('apiCommitSha').trim()
                           ]
                         ]
                         writeFile(file: 'body.json', text: JsonOutput.toJson(payload))
                         // Trigger a workflow on GH to run tests
                         sh '''
                             REPO=$(echo $CHANGE_URL | cut -d '/' -f 4-5)
-                            curl -X POST \
+                            curl --fail-with-body -X POST \
                                 -H "Accept: application/vnd.github.v3+json" \
                                 -H "Authorization: token ${GITHUB_API_TOKEN}" \
                                 "https://api.github.com/repos/${REPO}/actions/workflows/pmm-qa-fb-checks.yml/dispatches" \
