@@ -64,9 +64,7 @@ String getTrivyCveSummary(String reportGlob) {
         return ''
     }
 
-    rows.sort { a, b ->
-        (b.critical <=> a.critical) ?: (b.high <=> a.high) ?: (a.name <=> b.name)
-    }
+    rows = sortCveRows(rows)
 
     int nameWidth = 'IMAGE'.length()
     rows.each { r ->
@@ -82,6 +80,17 @@ String getTrivyCveSummary(String reportGlob) {
 
     String cleanNote = cleanCount > 0 ? "_(${cleanCount} other image(s) had 0 HIGH/CRITICAL CVEs)_\n" : ''
     return "\n*CVEs found:*\n```\n${table}```\n${cleanNote}"
+}
+
+// @NonCPS: a comparator closure in CPS code is not called correctly by sort.
+// Only the sort(Closure) form is allowed by the script sandbox; sort(false, Closure)
+// is rejected, so this sorts the caller's list in place.
+@NonCPS
+List sortCveRows(List rows) {
+    rows.sort { a, b ->
+        (b.critical <=> a.critical) ?: (b.high <=> a.high) ?: (a.name <=> b.name)
+    }
+    return rows
 }
 
 String getClaircoreBomSummary(String reportGlob) {
@@ -322,9 +331,9 @@ EOF
                 def claircoreSummary = getClaircoreBomSummary('claircore-bom-*.txt')
                 def findings = "${trivySummary}${claircoreSummary}"
                 if (findings) {
-                    slackSend channel: '#cloud-dev-ci', color: '#F6F930', message: "Image vulnerability scan finished with findings for ${target}.${findings} Please check the log ${BUILD_URL}"
+                    slackSend channel: '#cloud-dev-ci', color: '#F6F930', message: "Image vulnerability scan finished with findings for ${target}: ${env.BUILD_URL}${findings}"
                 } else {
-                    slackSend channel: '#cloud-dev-ci', color: '#00FF00', message: "Image vulnerability scan finished for ${target}, no HIGH/CRITICAL CVEs or ClairCore SBOM issues found. ${BUILD_URL}"
+                    slackSend channel: '#cloud-dev-ci', color: '#00FF00', message: "Image vulnerability scan finished for ${target}, no HIGH/CRITICAL CVEs or ClairCore SBOM issues found: ${env.BUILD_URL}"
                 }
             }
         }
@@ -333,7 +342,7 @@ EOF
                 def target = env.SCAN_TARGET ? "`${env.SCAN_TARGET}` (${env.IMAGE_COUNT} images)" : params.OPERATOR
                 def trivySummary = getTrivyCveSummary('trivy-*.xml')
                 def claircoreSummary = getClaircoreBomSummary('claircore-bom-*.txt')
-                slackSend channel: '#cloud-dev-ci', color: '#F6F930', message: "Image vulnerability scan unstable for ${target}.${trivySummary}${claircoreSummary} Please check the log ${BUILD_URL}"
+                slackSend channel: '#cloud-dev-ci', color: '#F6F930', message: "Image vulnerability scan unstable for ${target}: ${env.BUILD_URL}${trivySummary}${claircoreSummary}"
             }
         }
         failure {
@@ -342,7 +351,7 @@ EOF
                 def trivySummary = getTrivyCveSummary('trivy-*.xml')
                 def claircoreSummary = getClaircoreBomSummary('claircore-bom-*.txt')
                 def scanFailures = getScanFailuresSummary('scan-failed-*.txt')
-                slackSend channel: '#cloud-dev-ci', color: '#FF0000', message: "Image vulnerability scan failed for ${target}.${scanFailures}${trivySummary}${claircoreSummary} Please check the log ${BUILD_URL}"
+                slackSend channel: '#cloud-dev-ci', color: '#FF0000', message: "Image vulnerability scan failed for ${target}: ${env.BUILD_URL}${scanFailures}${trivySummary}${claircoreSummary}"
             }
         }
         cleanup {

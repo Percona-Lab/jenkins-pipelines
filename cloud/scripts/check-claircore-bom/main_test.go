@@ -91,30 +91,54 @@ func makeTar(t *testing.T, files map[string]string) *bytes.Buffer {
 	return &buf
 }
 
-func TestScanTarMissingRootDep(t *testing.T) {
-	tb := makeTar(t, map[string]string{
-		"usr/share/doc/percona-backup-mongodb/percona-backup-mongodb-2.17.0.cdx.json": missingRootDepSBOM,
-	})
-	findings, err := scanTar(context.Background(), tb)
+// writeTarFile writes the files as an uncompressed tar and opens it for reading.
+func writeTarFile(t *testing.T, files map[string]string) *os.File {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "layer.tar")
+	if err := os.WriteFile(p, makeTar(t, files).Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { f.Close() })
+	return f
+}
+
+const noComponentsSBOM = `{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.6",
+  "version": 1,
+  "metadata": {
+    "component": {"type": "library", "bom-ref": "pkg:pypi/filelock@4.3.2", "name": "filelock", "version": "4.3.2"}
+  },
+  "components": []
+}`
+
+const sbomPath = "usr/share/doc/percona-backup-mongodb/percona-backup-mongodb-2.17.0.cdx.json"
+
+func TestScanMissingRootDep(t *testing.T) {
+	f := writeTarFile(t, map[string]string{sbomPath: missingRootDepSBOM})
+	r, err := scanLayer(context.Background(), f)
+	findings := r.scan
 	if err != nil {
 		t.Fatalf("unexpected scan error: %v", err)
 	}
-	if len(findings) != 1 {
-		t.Fatalf("expected 1 finding, got %d", len(findings))
+	if len(findings) != len(scanners) {
+		t.Fatalf("expected %d findings, got %v", len(scanners), findings)
 	}
-	if findings[0].path != "/usr/share/doc/percona-backup-mongodb/percona-backup-mongodb-2.17.0.cdx.json" {
-		t.Fatalf("unexpected path: %s", findings[0].path)
-	}
-	if !strings.Contains(findings[0].err.Error(), "missing dependencies of root component") {
-		t.Fatalf("unexpected error: %v", findings[0].err)
+	for _, fd := range findings {
+		if !strings.Contains(fd.err.Error(), "missing dependencies of root component") {
+			t.Fatalf("unexpected error from %s: %v", fd.scanner, fd.err)
+		}
 	}
 }
 
-func TestScanTarValidNonJavaSBOM(t *testing.T) {
-	tb := makeTar(t, map[string]string{
-		"usr/share/doc/percona-backup-mongodb/percona-backup-mongodb-2.17.0.cdx.json": validNonJavaSBOM,
-	})
-	findings, err := scanTar(context.Background(), tb)
+func TestScanValidNonJavaSBOM(t *testing.T) {
+	f := writeTarFile(t, map[string]string{sbomPath: validNonJavaSBOM})
+	r, err := scanLayer(context.Background(), f)
+	findings := r.scan
 	if err != nil {
 		t.Fatalf("unexpected scan error: %v", err)
 	}
@@ -123,11 +147,13 @@ func TestScanTarValidNonJavaSBOM(t *testing.T) {
 	}
 }
 
-func TestScanTarNoSBOMs(t *testing.T) {
-	tb := makeTar(t, map[string]string{
-		"etc/os-release": "NAME=UBI\n",
+// claircore v1.6.6+ skips SBOMs with no components instead of failing.
+func TestScanNoComponentsSBOM(t *testing.T) {
+	f := writeTarFile(t, map[string]string{
+		"usr/lib/mysqlsh/lib/python3.11/site-packages/filelock-4.3.2.dist-info/sboms/filelock.cdx.json": noComponentsSBOM,
 	})
-	findings, err := scanTar(context.Background(), tb)
+	r, err := scanLayer(context.Background(), f)
+	findings := r.scan
 	if err != nil {
 		t.Fatalf("unexpected scan error: %v", err)
 	}
@@ -136,23 +162,78 @@ func TestScanTarNoSBOMs(t *testing.T) {
 	}
 }
 
-func TestScanTarEmptyStream(t *testing.T) {
-	_, err := scanTar(context.Background(), bytes.NewReader(nil))
-	if err == nil {
+func TestScanNoSBOMs(t *testing.T) {
+	f := writeTarFile(t, map[string]string{"etc/os-release": "NAME=UBI\n"})
+	r, err := scanLayer(context.Background(), f)
+	findings := r.scan
+	if err != nil {
+		t.Fatalf("unexpected scan error: %v", err)
+	}
+	if len(findings) != 0 {
+		t.Fatalf("expected 0 findings, got %v", findings)
+	}
+}
+
+func TestScanEmptyTar(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "empty.tar")
+	if err := os.WriteFile(p, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if _, err := scanLayer(context.Background(), f); err == nil {
 		t.Fatal("expected error for empty tar stream")
 	}
 }
 
-func TestScanFilesUnrecognizedFilename(t *testing.T) {
-	p := filepath.Join(t.TempDir(), "sbom.json")
-	if err := os.WriteFile(p, []byte(missingRootDepSBOM), 0o644); err != nil {
-		t.Fatal(err)
+func TestScanListsEveryFailingFile(t *testing.T) {
+	bad1 := "usr/share/doc/a/a.cdx.json"
+	bad2 := "usr/share/doc/b/b.cdx.json"
+	good := "usr/share/doc/c/c.cdx.json"
+	f := writeTarFile(t, map[string]string{
+		bad1: missingRootDepSBOM,
+		bad2: missingRootDepSBOM,
+		good: validNonJavaSBOM,
+		"usr/lib/mysqlsh/lib/python3.11/site-packages/filelock-4.3.2.dist-info/sboms/filelock.cdx.json": noComponentsSBOM,
+	})
+	r, err := scanLayer(context.Background(), f)
+	if err != nil {
+		t.Fatalf("unexpected scan error: %v", err)
 	}
-	findings := scanFiles(context.Background(), []string{p})
-	if len(findings) != 1 {
-		t.Fatalf("expected 1 finding, got %d", len(findings))
+	if len(r.scan) == 0 {
+		t.Fatal("expected the whole-image scan to fail")
 	}
-	if !strings.Contains(findings[0].err.Error(), "is not a CycloneDX filename") {
-		t.Fatalf("unexpected error: %v", findings[0].err)
+	got := map[string]string{}
+	for _, ff := range r.files {
+		got[ff.path] = ff.err
+	}
+	if len(got) != 2 {
+		t.Fatalf("expected exactly the 2 bad files, got %v", r.files)
+	}
+	for _, p := range []string{bad1, bad2} {
+		msg, ok := got["/"+p]
+		if !ok {
+			t.Fatalf("missing /%s in %v", p, r.files)
+		}
+		if !strings.Contains(msg, "missing dependencies of root component") {
+			t.Fatalf("unexpected error for /%s: %s", p, msg)
+		}
+		if strings.Contains(msg, ";") {
+			t.Fatalf("identical scanner errors should be listed once, got %q", msg)
+		}
+	}
+}
+
+func TestScanPassingImageHasNoFileList(t *testing.T) {
+	f := writeTarFile(t, map[string]string{sbomPath: validNonJavaSBOM})
+	r, err := scanLayer(context.Background(), f)
+	if err != nil {
+		t.Fatalf("unexpected scan error: %v", err)
+	}
+	if len(r.scan) != 0 || len(r.files) != 0 {
+		t.Fatalf("expected no findings, got %+v", r)
 	}
 }
