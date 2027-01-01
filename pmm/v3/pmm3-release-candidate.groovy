@@ -297,6 +297,18 @@ pipeline {
                 }
             }
         }
+        stage('Start PMM Extensions RC') {
+            when {
+                // An RC built from a test branch is not a release candidate of Extensions.
+                expression { env.REMOVE_RELEASE_BRANCH == 'no' && (params.SUBMODULES_GIT_BRANCH == DEFAULT_BRANCH || params.SUBMODULES_GIT_BRANCH == env.RELEASE_BRANCH) }
+            }
+            steps {
+                script {
+                    env.EXTENSIONS_RC = startExtensionsRelease('rc', env.VERSION)
+                    echo "PMM Extensions: ${env.EXTENSIONS_RC}"
+                }
+            }
+        }
         stage('Run Server & Client RC Autobuilds') {
             when {
                 expression { env.REMOVE_RELEASE_BRANCH == "no"}
@@ -420,6 +432,7 @@ Tarball ARM64: ${env.TARBALL_ARM64_URL}
 Tarball AMD64 (GSSAPI) OL8: ${env.TARBALL_AMD64_DYNAMIC_OL8_URL}
 Tarball AMD64 (GSSAPI) OL9: ${env.TARBALL_AMD64_DYNAMIC_OL9_URL}
 CVE Scan Reports: ${env.SCAN_REPORT_URL}
+Extensions: ${env.EXTENSIONS_RC ?: 'skipped, this is not an RC of the release line'}
                       """
             script {
                 // Only an RC of the real release line gets the RC message: main, or a rebuild from its release branch.
