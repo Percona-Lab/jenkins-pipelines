@@ -366,10 +366,10 @@ void resolveBuild() {
                 [ -f last_successful ] && cat last_successful || true
             """).trim()
             String lastCommit = propValue(last, 'COMMIT_ID')
-            long lastEpoch = Long.parseLong(propValue(last, 'EPOCH') ?: '0')
-            long now = Long.parseLong(sh(returnStdout: true, script: 'date -u +%s').trim())
+            long lastEpoch = (propValue(last, 'EPOCH') ?: '0').toLong()
+            long now = sh(returnStdout: true, script: 'date -u +%s').trim().toLong()
             // 6h slack so a timer firing a bit early still counts as a full interval
-            long minAge = Long.parseLong(params.MIN_INTERVAL_DAYS.trim() ?: '0')
+            long minAge = (params.MIN_INTERVAL_DAYS.trim() ?: '0').toLong()
             if (lastCommit == commit) {
                 env.BUILD_NEEDED = 'no'
                 env.SKIP_REASON = "${schedule}: ${commit.substring(0, 7)} already built"
