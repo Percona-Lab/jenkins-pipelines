@@ -748,7 +748,8 @@ parameters {
                     PS_RELEASE: PS_RELEASE,
                     PS_VERSION_SHORT: PS_VERSION_SHORT,
                     PS_VERSION_SHORT_KEY: PS_VERSION_SHORT_KEY,
-                    minitestNodes: minitestNodes,
+                    // Debian 11 packages exist for 8.0 only
+                    minitestNodes: env.MYSQL_VERSION_MINOR == '0' ? minitestNodes : minitestNodes - 'min-bullseye-x64',
                     SLACKNOTIFY: SLACKNOTIFY,
                     BRANCH: BRANCH,
                     DOCKER_ACC: DOCKER_ACC,

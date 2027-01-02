@@ -494,7 +494,7 @@ pipeline {
                 }
                 stage('Debian Bullseye (11)') {
                     when {
-                        expression { (env.PS_MAJOR_RELEASE == "80" || env.PS_MAJOR_RELEASE == "84") && shouldRunStage('Debian Bullseye (11)') }
+                        expression { env.PS_MAJOR_RELEASE == "80" && shouldRunStage('Debian Bullseye (11)') }
                     }
                     agent {
                         label params.CLOUD == 'Hetzner' ? 'docker-x64' : 'docker'
@@ -513,7 +513,7 @@ pipeline {
                 }
                 stage('Debian Bullseye (11) ARM') {
                     when {
-                        expression { (env.PS_MAJOR_RELEASE == "80" || env.PS_MAJOR_RELEASE == "84") && shouldRunStage('Debian Bullseye (11) ARM') }
+                        expression { env.PS_MAJOR_RELEASE == "80" && shouldRunStage('Debian Bullseye (11) ARM') }
                     }
                     agent {
                         label params.CLOUD == 'Hetzner' ? 'docker-aarch64' : 'docker-32gb-aarch64'

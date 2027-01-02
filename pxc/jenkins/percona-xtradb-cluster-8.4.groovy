@@ -497,46 +497,6 @@ pipeline {
                         uploadDEBfromAWS(params.CLOUD, "deb/", AWS_STASH_PATH)
                     }
                 }
-                stage('Debian Bullseye(11)') {
-                    when {
-                        expression { env.FIPSMODE == 'NO' }
-                    }
-                    agent {
-                        label params.CLOUD == 'Hetzner' ? 'docker-x64' : 'docker-32gb'
-                    }
-                    steps {
-                        script {
-                            cleanUpWS()
-                            unstash 'pxc-80.properties'
-                            popArtifactFolder(params.CLOUD, "source_deb/", AWS_STASH_PATH)
-                            buildStage("debian:bullseye", "--build_deb=1")
-
-                            stash includes: 'test/pxc-80.properties', name: 'pxc-80.properties'
-                            pushArtifactFolder(params.CLOUD, "deb/", AWS_STASH_PATH)
-                            uploadDEBfromAWS(params.CLOUD, "deb/", AWS_STASH_PATH)
-                        }
-                    }
-                }
-                stage('Debian Bullseye(11) ARM') {
-                    when {
-                        expression { env.FIPSMODE == 'NO' }
-                    }
-                    agent {
-                        label params.CLOUD == 'Hetzner' ? 'docker-aarch64' : 'docker-32gb-aarch64'
-                    }
-                    steps {
-                        script {
-                            cleanUpWS()
-                            unstash 'pxc-80.properties'
-                            popArtifactFolder(params.CLOUD, "source_deb/", AWS_STASH_PATH)
-                            buildStage("debian:bullseye", "--build_deb=1")
-
-                            stash includes: 'test/pxc-80.properties', name: 'pxc-80.properties'
-                            pushArtifactFolder(params.CLOUD, "deb/", AWS_STASH_PATH)
-                            uploadDEBfromAWS(params.CLOUD, "deb/", AWS_STASH_PATH)
-                        }
-                    }
-                }
                 stage('Debian Bookworm(12)') {
                     agent {
                         label params.CLOUD == 'Hetzner' ? 'docker-x64' : 'docker-32gb'
